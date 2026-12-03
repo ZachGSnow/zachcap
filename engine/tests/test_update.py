@@ -409,9 +409,19 @@ def client(github: GitHub) -> TestClient:
 
 
 def test_updates_from_the_page(client: TestClient, github: GitHub):
+    # Looking on its own starts on, and stays off once turned off.
+    assert client.get("/api/settings", headers=AUTH).json()["check_updates"] is True
+    assert client.get("/api/update", headers=AUTH).json()["auto"] is True
+    client.put("/api/settings", headers=AUTH, json={"check_updates": False})
     assert client.get("/api/settings", headers=AUTH).json()["check_updates"] is False
+    assert client.get("/api/update", headers=AUTH).json()["auto"] is False
     client.put("/api/settings", headers=AUTH, json={"check_updates": True})
     assert client.get("/api/settings", headers=AUTH).json()["check_updates"] is True
+    assert (update.on_its_own(None), update.on_its_own("1"), update.on_its_own("0")) == (
+        True,
+        True,
+        False,
+    )
 
     state = client.get("/api/update", headers=AUTH).json()
     assert state["auto"] is True and state["latest"] is None

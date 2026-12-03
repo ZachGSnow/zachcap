@@ -1187,13 +1187,13 @@ def create_app(token: str) -> FastAPI:
     def update_state(store: Store = Depends(db)):
         """Updates, for About: this version, the newest on GitHub (as last looked) and its
         download."""
-        return app.state.updates.state(store.setting(update.SETTING) == "1")
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
 
     @app.post("/api/update/check", dependencies=auth)
     def update_check(store: Store = Depends(db)):
         """Ask GitHub now. Why it didn't answer, if it didn't, is in what comes back."""
         app.state.updates.check()
-        return app.state.updates.state(store.setting(update.SETTING) == "1")
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
 
     @app.post("/api/update/download", dependencies=auth)
     def update_download(store: Store = Depends(db)):
@@ -1203,12 +1203,12 @@ def create_app(token: str) -> FastAPI:
             app.state.updates.download()
         except update.UpdateError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
-        return app.state.updates.state(store.setting(update.SETTING) == "1")
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
 
     @app.post("/api/update/cancel", dependencies=auth)
     def update_cancel(store: Store = Depends(db)):
         app.state.updates.cancel()
-        return app.state.updates.state(store.setting(update.SETTING) == "1")
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
 
     @app.get("/api/stats", dependencies=auth)
     def stats(store: Store = Depends(db)):
@@ -2733,7 +2733,7 @@ def create_app(token: str) -> FastAPI:
                 "live_transcript": live_on(store),
                 "export_work_log": store.setting("export_work_log") == "1",
                 "count_fillers": coach.counting(store),
-                "check_updates": store.setting(update.SETTING) == "1",
+                "check_updates": update.on_its_own(store.setting(update.SETTING)),
                 "dictation": store.setting(dictation.SETTING) == "1",
                 "dictation_snippets": store.setting(dictation.SNIPPETS, ""),
                 "shortcuts": shortcuts.current(store),
@@ -3042,7 +3042,7 @@ def _look_for_updates(updates: update.Updates) -> None:
     def on() -> bool:
         store = Store()
         try:
-            return store.setting(update.SETTING) == "1"
+            return update.on_its_own(store.setting(update.SETTING))
         finally:
             store.close()
 

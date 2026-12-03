@@ -212,7 +212,7 @@ export function AboutView() {
           </Where>
           <Where icon={<Lock className="size-4" />} title="Or nothing at all">
             With a model in Ollama, summaries and documents are written on this PC as well. With ZachCore off too, nothing
-            is sent.
+            of yours is sent: looking for updates only asks GitHub which version is newest.
           </Where>
         </div>
 

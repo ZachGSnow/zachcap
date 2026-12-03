@@ -65,7 +65,7 @@ After the call, name the voices ZachCap asks about. It recognizes them the next 
 
 ## Updating and uninstalling
 
-- **Update:** **About** says when a newer version is out (**Check for updates**, or turn on **Look for updates on its own**): **Download**, then **Install and restart**. Or run a newer installer and press **Update**, which also saves a recording in progress. Your meetings, voices and settings stay. If Claude Desktop or Claude Code uses ZachCap's MCP server, restart it afterwards.
+- **Update:** **About** says when a newer version is out (ZachCap looks once a day, and **Check for updates** asks at any time): **Download**, then **Install and restart**. Or run a newer installer and press **Update**, which also saves a recording in progress. Your meetings, voices and settings stay. If Claude Desktop or Claude Code uses ZachCap's MCP server, restart it afterwards.
 - **Uninstall:** Windows **Settings > Apps**. The program and its speech engine go; your data stays in `%LOCALAPPDATA%\ZachCap` until you delete that folder. Keys stay in Windows Credential Manager, under "ZachCap".
 
 ## If something goes wrong

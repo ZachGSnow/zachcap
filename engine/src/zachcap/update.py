@@ -48,7 +48,7 @@ TIMEOUT = 30  # seconds without a byte before a request is given up
 MOST_ANSWER = 2 * 1024 * 1024  # the release, its checksum file or its changelog
 MOST_INSTALLER = 512 * 1024 * 1024  # 0.7.0's was 14 MB
 CHUNK = 256 * 1024
-SETTING = "check_updates"  # "1": look on its own, a minute after the start and once a day
+SETTING = "check_updates"  # "0" once Look for updates on its own is turned off (it starts on)
 EVERY = 24 * 3600
 RETRY = 3600  # after a look that failed: offline at the start, or GitHub busy
 FILE = "ZachCap-setup.exe"  # the shell runs this one, from folder()
@@ -88,6 +88,12 @@ class Release:
     size: int
     sha256: str
     changes: str | None  # CHANGELOG.md as of the release, when it is newer and that came
+
+
+def on_its_own(setting: str | None) -> bool:
+    """Whether ZachCap looks for updates by itself, from SETTING: it does unless that was
+    turned off."""
+    return setting != "0"
 
 
 def folder() -> Path:
