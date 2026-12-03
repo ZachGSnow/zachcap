@@ -1,12 +1,12 @@
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from zachcap import capture, pipeline
+from zachcap import capture, digest, pipeline
 from zachcap.api import create_app
 from zachcap.store import Store
 from zachcap.voiceprint import Match
@@ -751,6 +751,9 @@ def test_the_work_log_through_the_api(client: TestClient, tmp_path: Path):
     assert Path(saved["path"]).name == "Work log 2026-11-23.md"
     on = client.put("/api/settings", headers=AUTH, json={"export_work_log": True}).json()
     assert on["export_work_log"] is True
+    # Turned on, today's and this week's are written right away.
+    assert (folder / digest.file_name("day", date.today())).is_file()
+    assert (folder / digest.file_name("week", date.today())).is_file()
 
 
 def test_where_your_name_was_said(client: TestClient, tmp_path: Path):

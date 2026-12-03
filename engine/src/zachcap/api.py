@@ -2800,10 +2800,10 @@ def create_app(token: str) -> FastAPI:
                 dictator.forget_recent()
         if body.export_work_log is not None:
             store.set_setting("export_work_log", "1" if body.export_work_log else "0")
-        if body.count_fillers is not None:  # for the meetings processed from now on
-            store.set_setting(coach.SETTING, "1" if body.count_fillers else "0")
             if body.export_work_log:  # today's and this week's, right away
                 export.refresh_work_logs(store, date.today())
+        if body.count_fillers is not None:  # for the meetings processed from now on
+            store.set_setting(coach.SETTING, "1" if body.count_fillers else "0")
         if body.export_folder is not None:
             folder = body.export_folder.strip()
             if folder:
