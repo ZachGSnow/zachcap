@@ -31,7 +31,7 @@ PRIMER = "Um, so, uh, we were, er, thinking about it. Hmm, ah, okay."
 # Each sound as it is shown, by how it is written once its repeated letters are squeezed
 # ("Ummm" is "um"). Uh-huh and mm-hmm are listening, not filling: they aren't here.
 _SOUNDS = {"um": "um", "uhm": "um", "uh": "uh", "er": "er", "erm": "er", "ah": "ah", "hm": "hmm"}
-_EDGES = ".,!?;:\"'()[]-–—…"
+_EDGES = ".,!?;:\"'()[]-\u2013\u2014\u2026"
 NEAR = 1.5  # seconds: a sound between lines is the nearest one's, when it is this near
 
 # Words said to fill, which Whisper keeps. Only where they stand on their own, between commas
@@ -117,7 +117,7 @@ def split_fillers(words: list[Word]) -> tuple[list[Word], list[tuple[float, floa
         before = kept[-1].text.rstrip() if kept else ""
         if said[:1].isupper() and (not before or _ends(before)):
             capital = True
-        if said.endswith((",", "...", "…")):
+        if said.endswith((",", "...", "\u2026")):
             if before.endswith(","):
                 kept[-1] = dataclasses.replace(kept[-1], text=before[:-1])
         elif said[-1:] in (".", "?", "!") and before and not _ends(before):
