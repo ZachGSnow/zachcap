@@ -29,35 +29,13 @@ def meeting_insights(store: Store, meeting_id: int) -> dict:
         stats["seconds"] += max(0.0, row["end"] - row["start"])
         stats["questions"] += row["text"].rstrip().endswith("?")
 
-    # Stretches: one person talking with no more than a short pause.
-    stretch: dict | None = None
-    for row in [*rows, None]:
-        if (
-            row is not None
-            and stretch is not None
-            and row["speaker"] == stretch["speaker"]
-            and row["start"] - stretch["end"] <= STRETCH_GAP
-        ):
-            stretch["end"] = max(stretch["end"], row["end"])
-            continue
-        if stretch is not None:
-            stats = people[stretch["speaker"]]
-            length = stretch["end"] - stretch["start"]
-            if length > stats["longest"]:
-                stats["longest"], stats["longest_at"] = length, stretch["start"]
-        if row is not None:
-            stretch = {"speaker": row["speaker"], "start": row["start"], "end": row["end"]}
+    for speaker, start, end in stretches(rows):
+        stats = people[speaker]
+        if end - start > stats["longest"]:
+            stats["longest"], stats["longest_at"] = end - start, start
 
-    # Interruptions: starting while someone on the other track is still talking.
-    for index, row in enumerate(rows):
-        for earlier in reversed(rows[max(0, index - 6) : index]):
-            if (
-                earlier["speaker"] != row["speaker"]
-                and earlier["track"] != row["track"]
-                and earlier["start"] < row["start"] < earlier["end"] - OVERLAP
-            ):
-                people[row["speaker"]]["interruptions"] += 1
-                break
+    for index in interrupting(rows):
+        people[rows[index]["speaker"]]["interruptions"] += 1
 
     speakers = sorted(people.values(), key=lambda s: -s["seconds"])
     for stats in speakers:
@@ -74,3 +52,31 @@ def meeting_insights(store: Store, meeting_id: int) -> dict:
                     "at": longest["longest_at"]} if longest and longest["longest"] else None,
         "questions": sum(s["questions"] for s in speakers),
     }  # fmt: skip
+
+
+def stretches(rows) -> list[tuple[str, float, float]]:
+    """(speaker, start, end) of each stretch of talking: one person, with no pause over
+    STRETCH_GAP and nobody else in between."""
+    found: list[tuple[str, float, float]] = []
+    for row in rows:
+        if found and row["speaker"] == found[-1][0] and row["start"] - found[-1][2] <= STRETCH_GAP:
+            speaker, start, end = found[-1]
+            found[-1] = (speaker, start, max(end, row["end"]))
+        else:
+            found.append((row["speaker"], row["start"], row["end"]))
+    return found
+
+
+def interrupting(rows) -> list[int]:
+    """Where in ``rows`` a line starts while someone on the other track is still talking."""
+    found = []
+    for index, row in enumerate(rows):
+        for earlier in reversed(rows[max(0, index - 6) : index]):
+            if (
+                earlier["speaker"] != row["speaker"]
+                and earlier["track"] != row["track"]
+                and earlier["start"] < row["start"] < earlier["end"] - OVERLAP
+            ):
+                found.append(index)
+                break
+    return found

@@ -7,6 +7,7 @@ What's new in each version of ZachCap, newest first. It's in the app as well, un
 ### New
 
 - **Take a voice out of a meeting.** Somebody who isn't in the meeting, talking near you, can be taken out of it: on the Speakers tab, or from "Who's this?". Their lines leave the transcript, search, Ask, exports, ZachCore and the summary once it's written again, and stay on this PC to bring back. You can have their voice taken out of later meetings too (under a name, or as Background voice; the People page stops it), silence them in the recording where nobody else is talking (that can't be undone), and give a stray line of theirs to them so it goes too. Processing a meeting again keeps them out.
+- **A voice coach.** How you speak in meetings, from your own lines: um and uh, filler words ("you know", "I mean", "basically"), hedging ("I think", "maybe", "kind of"), interrupting, pace, long stretches and your share of the talk. A meeting's Speakers tab says what's worth watching and what to try, with the moments to play; the new Voice coach page shows the last 30 days, 90 days or year, meeting by meeting. Whisper leaves um and uh out of transcripts, so they're counted only with Settings > Count um and uh on (it starts off), in meetings processed from then on. Worked out on this PC; nothing is sent.
 
 ## 0.7.0 - 2026-11-26
 

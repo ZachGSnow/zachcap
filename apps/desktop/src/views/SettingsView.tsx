@@ -106,6 +106,7 @@ type SettingsChange = Partial<{
   dictation: boolean;
   dictation_snippets: string;
   also_answer_to: string;
+  count_fillers: boolean;
   ticket_patterns: string;
   topics: string;
   watch_folder: string;
@@ -1007,6 +1008,17 @@ export function SettingsView() {
               value={String(settings?.leave_out_brief ?? 5)}
               onChange={(value) => void save({ leave_out_brief: Number(value) })}
               options={LEAVE_OUT_BRIEF}
+            />
+          </Row>
+          <Row
+            label="Count um and uh"
+            help="For the voice coach. Whisper leaves them out of transcripts; with this on, it writes them down on your mic while a meeting is processed, and ZachCap counts them and takes them out of your lines again. Your lines may keep a few repeated words that Whisper would otherwise tidy away. For meetings processed from now on: process an older one again to count it."
+          >
+            <Switch
+              className="ml-auto"
+              aria-label="Count um and uh"
+              checked={settings?.count_fillers ?? false}
+              onCheckedChange={(on) => void save({ count_fillers: on })}
             />
           </Row>
           <WordsToKnow

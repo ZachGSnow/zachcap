@@ -9,6 +9,7 @@ import {
   NotebookText,
   Search,
   Settings,
+  Speech,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -26,6 +27,7 @@ export type View =
   | { name: "worklog" }
   | { name: "topics" }
   | { name: "people" }
+  | { name: "coach" }
   | { name: "search" }
   | { name: "settings" }
   | { name: "about" };
@@ -37,6 +39,7 @@ const NAV = [
   { name: "worklog", label: "Work log", icon: NotebookText },
   { name: "topics", label: "Topics", icon: Hash },
   { name: "people", label: "People", icon: Users },
+  { name: "coach", label: "Voice coach", icon: Speech },
   { name: "search", label: "Search", icon: Search },
   { name: "settings", label: "Settings", icon: Settings },
 ] as const;

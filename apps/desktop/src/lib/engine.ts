@@ -224,6 +224,8 @@ export type MeetingDetail = {
   summary_before_removal?: boolean;
   notes: Note[];
   insights: Insights;
+  /** How you spoke in it (none: you didn't, or an engine from before 0.8.0). */
+  coach?: Coach | null;
   talk_time: TalkTime[];
   action_items: ActionItem[];
   me: string;
@@ -391,6 +393,83 @@ export type Insights = {
   questions: number;
 };
 
+/** Things you said, counted: the most said first, and when (seconds into the meeting, the
+ * first 50). */
+export type CoachCount = { count: number; top: [string, number][]; at: number[] };
+
+/** How you spoke in a meeting, from your own lines (coach.py). */
+export type Coach = {
+  seconds: number;
+  words: number;
+  /** Your part of the talk, 0 to 1 (null: nobody talked). */
+  share: number | null;
+  /** The voices listed in it, you too. */
+  speakers: number;
+  /** Null under 20 seconds of talk. */
+  words_per_minute: number | null;
+  questions: number;
+  /** Um and uh: null when they weren't listened for (Settings, Transcription). */
+  sounds: CoachCount | null;
+  filler_words: CoachCount;
+  hedges: CoachCount;
+  interruptions: { count: number; at: number[] };
+  /** Stretches of a minute and a half or more. */
+  long_stretches: { at: number; seconds: number }[];
+  longest: { at: number; seconds: number } | null;
+};
+
+/** How you spoke in one of the meetings of a stretch of days. */
+export type CoachMeeting = {
+  id: number;
+  title: string;
+  started_at: string;
+  seconds: number;
+  words: number;
+  share: number | null;
+  speakers: number;
+  words_per_minute: number | null;
+  questions: number;
+  sounds: number | null;
+  sounds_top: [string, number][];
+  filler_words: number;
+  filler_words_top: [string, number][];
+  hedges: number;
+  hedges_top: [string, number][];
+  interruptions: number;
+  long_stretches: number;
+  longest: number;
+};
+
+/** How you spoke over the last 30, 90 or 365 days: each meeting you spoke in, oldest first,
+ * and all of them together. */
+export type CoachTrend = {
+  days: number;
+  first: string;
+  /** Whether um and uh are listened for now. */
+  counting: boolean;
+  meetings: CoachMeeting[];
+  totals: {
+    meetings: number;
+    seconds: number;
+    words: number;
+    words_per_minute: number | null;
+    /** The average of your part of the talk, in meetings with somebody else. */
+    share: number | null;
+    questions: number;
+    /** Null when no meeting had them listened for; then over these meetings only. */
+    sounds: number | null;
+    sounds_seconds: number;
+    sounds_meetings: number;
+    sounds_top: [string, number][];
+    filler_words: number;
+    filler_words_top: [string, number][];
+    hedges: number;
+    hedges_top: [string, number][];
+    interruptions: number;
+    long_stretches: number;
+  };
+};
+
 export type KeyStatus = Record<"anthropic" | "huggingface", string>;
 
 /** A saved folder that isn't used, as it was saved, and why (the engine's words). */
@@ -443,6 +522,8 @@ export type Settings = {
   live_transcript: boolean;
   /** Keep a daily and weekly work log in the export folder too. */
   export_work_log: boolean;
+  /** Listen for um and uh while meetings are processed, for the voice coach. */
+  count_fillers?: boolean;
   /** When a sound check last heard both sides (null: never). */
   soundcheck_passed: string | null;
   /** Hold the dictation keys to dictate into any app. */

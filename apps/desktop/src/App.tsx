@@ -28,6 +28,7 @@ import { notify, reason } from "@/lib/feedback";
 import { AboutView } from "@/views/AboutView";
 import { ActionsView } from "@/views/ActionsView";
 import { AskView } from "@/views/AskView";
+import { CoachView } from "@/views/CoachView";
 import { MeetingView } from "@/views/MeetingView";
 import { MeetingsView } from "@/views/MeetingsView";
 import { PeopleView } from "@/views/PeopleView";
@@ -313,6 +314,7 @@ function Shell() {
                 at={view.at}
                 onBack={() => setView({ name: "meetings" })}
                 onOpen={openMeeting}
+                onCoach={() => setView({ name: "coach" })}
               />
             )}
             {view.name === "ask" && <AskView library={library} onOpen={openMeeting} />}
@@ -324,6 +326,9 @@ function Shell() {
             {view.name === "search" && <SearchView onOpen={openMeeting} />}
             {view.name === "topics" && (
               <TopicsView onOpen={openMeeting} onSettings={() => setView({ name: "settings" })} />
+            )}
+            {view.name === "coach" && (
+              <CoachView onOpen={openMeeting} onSettings={() => setView({ name: "settings" })} />
             )}
             {view.name === "settings" && <SettingsView />}
             {view.name === "about" && <AboutView />}

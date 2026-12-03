@@ -16,6 +16,7 @@ Everything is set in the app under **Settings**.
 | Written by | Who writes summaries and documents unless you pick the other on a meeting's page: Claude, or the model on this PC (private meetings are always left to that one) | Claude |
 | Faster speaker separation | Looks for who's speaking half as often: a third to a half less time separating speakers on a PC without an NVIDIA GPU; turn edges a little less exact | Off |
 | Leave out brief voices | A voice that can't be named and has less than this of a call's talk isn't listed as a speaker or asked about; what it said stays in the transcript, as Unknown. Off, or under 2%, 5% or 10% of the talk; changing it updates every meeting | Under 5% of the talk |
+| Count um and uh | For the voice coach. Whisper leaves um and uh out of transcripts; with this on, your mic is transcribed word for word while a meeting is processed, and they're counted and taken out of your lines again (a few repeated words may stay). For meetings processed from then on: process an older one again to count it | Off |
 | Usual kind of meeting | What summaries focus on unless a meeting says otherwise; Automatic picks one for each meeting | Automatic (a usual kind chosen before is kept) |
 | Kinds of meeting, one-click documents | Edit the built-in ones (and reset them), or add your own with your own instructions | As shipped |
 | API keys | Hugging Face token and Anthropic key | not set |

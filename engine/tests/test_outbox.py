@@ -483,7 +483,16 @@ def rows(path: Path, skip: tuple[str, ...] = ()) -> dict[str, list]:
 
 
 # Tables added since ("changes" only counts), and columns added to tables a library had.
-NEW = ("sends", "outbox", "items_gone", "left_at", "changes", "removed_lines")
+NEW = (
+    "sends",
+    "outbox",
+    "items_gone",
+    "left_at",
+    "changes",
+    "removed_lines",
+    "fillers_listened",
+    "fillers",
+)
 ADDED = ("uid", "voice_id", "quote", "removed_at", "silenced_at", "always_removed")
 
 

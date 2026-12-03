@@ -57,6 +57,8 @@ PyTorch comes from a CUDA 12.x build because faster-whisper's CTranslate2 loads 
 
 Models load one at a time and are freed before the next, which is what makes a 4 GB GPU enough.
 
+**Um and uh** (the voice coach, `coach.py`). Whisper leaves them out. With Count um and uh on, the track your voice is on (your mic, or an imported recording's only track) gets a short sentence full of them at the front of its hotwords: faster-whisper adds those to the prompt of every 30-second window, while an initial prompt is dropped after the first window when the previous text isn't carried over, as on the CPU. They are split out of the words right after transcribing, before speakers are joined, so the transcript, search and summaries never have them, and kept with their times. One is yours when the nearest line on that track, within 1.5 s, is one of your voices, so naming a voice later counts its um and uh at once. The rest of the coach (filler words, hedging, interrupting, pace, long stretches, share) is worked out from your lines in `segments` when a page asks.
+
 **Live panel:** a rough transcript while recording, in a process of its own, so a GPU driver crash can't end a recording. It is kept in memory only. The real transcript is made after the call.
 
 ## Data
@@ -66,6 +68,8 @@ Everything is in `%LOCALAPPDATA%\ZachCap` (`ZACHCAP_HOME` overrides it): `zachca
 A voice sample is an embedding, not audio. Correcting a name moves it to the right person, and deleting a meeting removes what was learned from it. Ids are never reused, so an old citation can't point at another meeting.
 
 A voice taken out of a meeting (somebody talking near you) keeps its `meeting_speakers` row, marked `removed_at`, and its lines move from `segments` to `removed_lines`. Everything reads `segments`, so the transcript, search, summaries, Ask, exports, the MCP server and ZachCore (through the triggers on `segments`) all go without them, and bringing the voice back moves the lines back. `people.always_removed` takes a person's voice out of each meeting it is recognized in when it is processed; processing a meeting again takes out the voices that sound like the ones taken out of it before (on the same track).
+
+`fillers` holds the um and uh heard on your track, and `fillers_listened` the meetings that were listened to for them, so none and not counted differ. Redacting a moment deletes the ones in it; processing a meeting again counts them again, or not, as the setting is then.
 
 ## Security
 
@@ -103,6 +107,7 @@ On a 6-core laptop CPU without an NVIDIA GPU:
 | Faster speaker separation | 194 s to 135 s for a 2.4-minute meeting, the same speakers found |
 | `qwen3.5:4b` through Ollama | All 13 promises of a ten-minute call listed, in about four minutes. It did best of the small models tried, and misreads more than Claude |
 | Leaving out brief voices in a library of 1,000 meetings | 2 s the first time |
+| Counting um and uh in 46 clips of the AMI meeting corpus, with 131 of them | 77% found with the coach's primer and 1 too many, against 7% without. The other words came closer to AMI's word-for-word text too (12.0% word error rate against 17.9%), as Whisper then also keeps repeated words, which is why it's a setting |
 
 ## Building a release
 
