@@ -84,7 +84,7 @@ A voice taken out of a meeting (somebody talking near you) keeps its `meeting_sp
 | The installer fetching code | It carries a wheel built at release time; setup installs locked, hash-checked files only |
 | An update that isn't ZachCap's | The engine asks GitHub only, over https, follows redirects only to GitHub's hosts and checks the installer's size and SHA-256 against the release. The shell runs it only if Windows trusts its signature (revocation checked), the signer is ZachCap's publisher and it is newer, and holds the file open from the check until it has started |
 
-Not covered: files aren't encrypted beyond what Windows provides (use BitLocker), and the installer isn't signed.
+Not covered: files aren't encrypted beyond what Windows provides (use BitLocker).
 
 ## Measured
 
@@ -117,3 +117,5 @@ ZachCap asks GitHub's API for the newest release (`update.py`) a minute after it
 ## Building a release
 
 `apps/desktop/scripts/build-installer.ps1`, from a clean checkout of the tag. It builds the engine's wheel with pinned tools, stages a pinned uv and prints the installer's SHA-256. The installer's pages are in `apps/desktop/src-tauri/windows`: Tauri's NSIS template with ZachCap's own pages. Another Tauri CLI version than it was made from is refused, and the template's header says how to bring it up to date.
+
+With `-Sign` it also signs zachcap.exe, its uninstaller and the installer with ZachCap's certificate from Certum, whose key stays in Certum's cloud (SimplySign Desktop has to be connected). An RFC 3161 timestamp from Certum keeps the signatures valid after the certificate expires, and the installer's signature is checked before it is printed. Installed copies take an update only when it is signed in the name `update.rs` holds, so the script refuses a certificate in another name unless it is a test build.

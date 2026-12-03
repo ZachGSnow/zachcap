@@ -47,7 +47,7 @@ Every picture shows sample data.
 
 ## Quick start
 
-1. **Install.** Download `ZachCap_<version>_x64-setup.exe` from the [latest release](https://github.com/ZachGSnow/zachcap/releases/latest) and run it (no administrator rights). It isn't code-signed yet: if SmartScreen stops it, choose **More info**, then **Run anyway**. The first start downloads about 4 GB.
+1. **Install.** Download `ZachCap_<version>_x64-setup.exe` from the [latest release](https://github.com/ZachGSnow/zachcap/releases/latest) and run it (no administrator rights). It's signed by Open Source Developer Zachary Snow. While that certificate is new, SmartScreen may still stop it: choose **More info**, then **Run anyway**. The first start downloads about 4 GB.
 2. **Get a free Hugging Face token**, so it can tell speakers apart: accept the [speaker model's conditions](https://huggingface.co/pyannote/speaker-diarization-community-1), create a **Read** [token](https://huggingface.co/settings/tokens), and paste it under **Settings > API keys**.
 3. **Optional: summaries.** An [Anthropic API key](https://platform.claude.com) in the same place (about $0.09 per hour-long meeting), or [Ollama](https://ollama.com) for a model on your PC.
 4. **Run the sound check** in Settings, and decide whether calls should record themselves. They do by default in Teams, 3CX, Zoom, Webex and RingCentral.

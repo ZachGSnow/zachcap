@@ -20,16 +20,32 @@
     ZachCap's own code goes in as a wheel built here with that uv, so the installed app only
     installs pinned, hash-checked files and never fetches a build tool. The tools that build
     it here are pinned with hashes as well (build-constraints.txt).
+
+    With -Sign, zachcap.exe, its uninstaller and the installer are signed with ZachCap's
+    certificate (Certum's Open Source Code Signing, in the name update.rs checks before it
+    installs an update), with an RFC 3161 timestamp from Certum, so the signatures stay valid
+    after the certificate expires. Its key is in Certum's cloud: connect SimplySign Desktop
+    first, with the code from the SimplySign app; it may ask for its PIN at each signature.
+    The installer's signature is checked before it is printed. -Thumbprint picks another
+    certificate in Cert:\CurrentUser\My, for a test build (-AllowDirty).
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File apps\desktop\scripts\build-installer.ps1
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File apps\desktop\scripts\build-installer.ps1 -Sign
 #>
-param([switch]$AllowDirty)
+param(
+    [switch]$AllowDirty,
+    [switch]$Sign,
+    # ZachCap's certificate, from Certum, valid to 2027-12-03.
+    [string]$Thumbprint = '2429A7E66CE4BB373CD5E93B63492B7A546A230A'
+)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $TauriCli = '2.12.6'
 $UvVersion = '0.13.9'
 $UvZipSha256 = 'edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb'
+$TimestampUrl = 'http://time.certum.pl'
 $UvLicenses = @{
     'LICENSE-MIT'    = '860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c'
     'LICENSE-APACHE' = 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'
@@ -56,6 +72,24 @@ function Get-Download([string]$Url, [string]$Path, [string]$Sha256) {
 $cli = (Get-Content (Join-Path $desktop 'node_modules\@tauri-apps\cli\package.json') -Raw | ConvertFrom-Json).version
 if ($cli -ne $TauriCli) {
     throw "The installer's template (src-tauri\windows\installer.nsi) was made from Tauri CLI $TauriCli, and node_modules has ${cli}: run 'npm ci' in apps\desktop, or bring the template up to $cli (its header says how)"
+}
+
+# Signing: the certificate has to be here with its key (SimplySign Desktop connected), valid now,
+# and in the name installed copies take an update from (update.rs), unless this is a test build.
+if ($Sign) {
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint" -ErrorAction SilentlyContinue
+    if (-not $certificate -or -not $certificate.HasPrivateKey) {
+        throw "The certificate $Thumbprint isn't in Cert:\CurrentUser\My with its key: connect SimplySign Desktop (with the code from the SimplySign app) and run this again"
+    }
+    if ((Get-Date) -lt $certificate.NotBefore -or (Get-Date) -gt $certificate.NotAfter) {
+        throw "The certificate is valid from $($certificate.NotBefore) to $($certificate.NotAfter) only"
+    }
+    $signer = $certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+    $publisher = [regex]::Match((Get-Content (Join-Path $tauri 'src\update.rs') -Raw), 'pub const PUBLISHER: &str = "([^"]+)";').Groups[1].Value
+    if (-not $publisher) { throw 'No PUBLISHER in src-tauri\src\update.rs' }
+    if ($signer -ne $publisher -and -not $AllowDirty) {
+        throw "The certificate is ${signer}'s, and installed copies take an update only from $publisher (update.rs): pass -AllowDirty for a test build"
+    }
 }
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -123,10 +157,24 @@ foreach ($file in $pictures) {
 
 Write-Host "Staged engine ($(@($files).Count) files and its wheel, BUILD $stamp), uv $UvVersion and $($pictures.Count) pictures"
 
+# Tauri signs zachcap.exe, the uninstaller (the template's !uninstfinalize) and the installer with
+# signtool: /sha1 <thumbprint> /fd sha256 /tr <timestamp> /td sha256.
+$configs = @('--config', 'src-tauri/tauri.installer.conf.json')
+if ($Sign) {
+    $signing = @{ bundle = @{ windows = @{
+                certificateThumbprint = $Thumbprint
+                digestAlgorithm       = 'sha256'
+                timestampUrl          = $TimestampUrl
+                tsp                   = $true
+            } } } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText((Join-Path $stage 'sign.conf.json'), $signing)
+    $configs += @('--config', 'src-tauri/installer/sign.conf.json')
+}
+
 Push-Location $desktop
 try {
     $env:Path = "C:\Program Files\nodejs;$env:Path"
-    npx tauri build --config src-tauri/tauri.installer.conf.json
+    npx tauri build @configs
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed ($LASTEXITCODE)" }
 }
 finally { Pop-Location }
@@ -134,7 +182,22 @@ finally { Pop-Location }
 $installer = Get-ChildItem (Join-Path $tauri 'target\release\bundle\nsis') -Filter "*_${version}_x64-setup.exe" |
     Sort-Object LastWriteTime | Select-Object -Last 1
 if (-not $installer) { throw 'No installer was built' }
+if ($Sign) {
+    # The installer. zachcap.exe and the uninstaller inside it were signed in the same run (Tauri
+    # puts the unsigned zachcap.exe back in target\release afterwards).
+    $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+    if ($signature.SignerCertificate.Thumbprint -ne $Thumbprint -or -not $signature.TimeStamperCertificate) {
+        throw "$($installer.Name) isn't signed with $Thumbprint and timestamped"
+    }
+    if ($signature.Status -ne 'Valid') {
+        throw "Windows doesn't accept the installer's signature: $($signature.StatusMessage)"
+    }
+}
 $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
 Write-Host "`nInstaller: $($installer.FullName)"
 Write-Host "Size:      $([math]::Round($installer.Length / 1MB, 1)) MB"
 Write-Host "SHA-256:   $hash"
+if ($Sign) {
+    $stamped = $signature.TimeStamperCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+    Write-Host "Signed:    by $signer, timestamped by $stamped"
+}
