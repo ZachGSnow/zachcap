@@ -29,6 +29,7 @@ Everything is set in the app under **Settings**.
 | Live panel during calls | A small panel over the call with what's being said, a moment after each person stops talking; left out of screen shares and screenshots. Uses the GPU, or the CPU when there's none. Off stops it at once; on starts it with the next recording | on with an NVIDIA GPU, else off |
 | Stop when the call ends | For recordings you start: stop a few seconds after the call app lets go of the mic and nobody has spoken for ten seconds, or a minute after ten quiet minutes | on |
 | Theme | Light, dark, or the same as Windows | Same as Windows |
+| Look for updates on its own | In About: asks GitHub for a newer ZachCap a minute after it starts and once a day, and marks About in the sidebar when one is out. Check for updates there asks at any time | off |
 | Export folder | Keeps a Markdown copy of every meeting in a folder you choose, one file per meeting, named with its id (M12) | off |
 | Work logs there too | Also keeps a daily and a weekly work log in the export folder | off |
 | Watch folder | Recordings saved in this folder import themselves within a minute; turning it on asks about the ones already there | off |

@@ -74,12 +74,15 @@ function NavItem({
 export function Sidebar({
   view,
   openActions,
+  updateWaiting = false,
   engineOk,
   onNavigate,
   onImport,
 }: {
   view: View;
   openActions: number;
+  /** A newer ZachCap is out, or downloaded and waiting (About). */
+  updateWaiting?: boolean;
   engineOk: boolean;
   onNavigate: (view: View) => void;
   onImport: () => void;
@@ -118,6 +121,11 @@ export function Sidebar({
       <div className="mt-auto flex flex-col px-2 pt-3">
         <NavItem icon={Info} active={active === "about"} onClick={() => onNavigate({ name: "about" })}>
           About
+          {updateWaiting && (
+            <span className="ml-auto rounded-full bg-foreground px-1.5 py-px text-[10px] font-medium text-background">
+              Update
+            </span>
+          )}
         </NavItem>
       </div>
       <div className="flex items-center gap-2 px-4 pt-2 pb-3 text-xs text-muted-foreground">

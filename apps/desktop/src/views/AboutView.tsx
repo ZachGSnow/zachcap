@@ -3,27 +3,29 @@ import {
   AudioLines,
   ChevronRight,
   Copy,
-  ExternalLink,
   FolderOpen,
   HardDrive,
   History,
   Layers,
   Lock,
   MonitorCheck,
+  RefreshCw,
   Scale,
   Send,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { UpdatePanel } from "@/components/Updates";
 import { usePoll } from "@/hooks/usePoll";
 import { parseChangelog, pieces, type Release } from "@/lib/changelog";
-import { api, isTauri, type About } from "@/lib/engine";
+import { api, isTauri, type About, type UpdateState } from "@/lib/engine";
 import { attempt, copyText } from "@/lib/feedback";
+import { whatsNew } from "@/lib/update";
 
 import changelog from "../../../../CHANGELOG.md?raw";
 import license from "../../../../LICENSE?raw";
@@ -154,6 +156,11 @@ function Version({ release, open }: { release: Release; open: boolean }) {
 export function AboutView() {
   const { data: about } = usePoll(() => api<About>("/api/about"), 0);
   const tauri = isTauri();
+  // Asked again every half second while GitHub is asked or the installer downloads.
+  const [busy, setBusy] = useState(false);
+  const { data: update, refresh } = usePoll(() => api<UpdateState>("/api/update"), busy ? 500 : 0);
+  useEffect(() => setBusy(Boolean(update?.checking || update?.download.state === "downloading")), [update]);
+  const coming = update?.newer && update.latest ? whatsNew(update.latest.changes, version) : [];
 
   return (
     <ScrollArea className="min-h-0 flex-1">
@@ -168,18 +175,6 @@ export function AboutView() {
           </div>
           <div className="shrink-0 text-right">
             <div className="text-sm font-medium tabular-nums">Version {version}</div>
-            {tauri && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-1.5"
-                title="Opens ZachCap's releases on GitHub in your browser"
-                onClick={() => void attempt("Couldn't open the browser", () => invoke("open_releases"))}
-              >
-                <ExternalLink className="size-3.5" />
-                Newer versions
-              </Button>
-            )}
           </div>
         </div>
 
@@ -188,6 +183,19 @@ export function AboutView() {
           and recognizes them by voice the next time. What was decided, promised and asked is in front of you afterwards, each
           item one click from the moment it was said.
         </p>
+
+        <Heading icon={<RefreshCw className="size-3.5" />}>Updates</Heading>
+        <UpdatePanel state={update} onChange={() => void refresh()} />
+        {coming.length > 0 && (
+          <>
+            <p className="mt-3 mb-2 text-xs text-muted-foreground">What's new since yours</p>
+            <div className="divide-y overflow-hidden rounded-xl border bg-card">
+              {coming.map((release, index) => (
+                <Version key={release.version} release={release} open={index === 0} />
+              ))}
+            </div>
+          </>
+        )}
 
         <Heading icon={<ShieldCheck className="size-3.5" />}>What stays where</Heading>
         <div className="grid gap-3 sm:grid-cols-2">

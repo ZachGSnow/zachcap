@@ -22,6 +22,8 @@ use tauri_plugin_autostart as _;
 
 #[cfg(windows)]
 mod dictation_keys;
+#[cfg(windows)]
+mod update;
 
 /// Added to the sign-in launch: ZachCap starts in the tray instead of opening its window.
 const HIDDEN_ARG: &str = "--hidden";
@@ -500,6 +502,50 @@ fn open_releases() -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Installs the update the engine downloaded (About, update.py), only when Windows says it is
+/// signed by ZachCap's publisher and unchanged since, and it is newer than this version
+/// (update.rs). ZachCap then closes, saving a recording, and the installer updates it in place
+/// and starts it again, with the environment it has now. It takes no path, so the page can't
+/// have it run anything else.
+#[tauri::command]
+fn install_update(app: AppHandle, engine: tauri::State<Engine>) -> Result<(), String> {
+    if !engine.launch.installed {
+        return Err("This ZachCap runs from its source: update it with git".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let file = data_dir().join("updates").join("ZachCap-setup.exe");
+        // Open, shared only for reading, from the check until the installer has started, so
+        // nothing can replace it in between.
+        let _held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&file)
+            .map_err(|_| "There's no update downloaded".to_string())?;
+        let version = &app.package_info().version;
+        let current = (
+            version.major as u32,
+            version.minor as u32,
+            version.patch as u32,
+        );
+        update::check(&file, current).map_err(|refusal| refusal.to_string())?;
+        Command::new(&file)
+            .args(["/P", "/R", "/UPDATE"])
+            .spawn()
+            .map_err(|e| format!("The installer didn't start: {e}"))?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("Updates install on Windows only".into())
+    }
 }
 
 /// The Python engine: ZACHCAP_ENGINE_DIR when set, else the one installed with the app (the
@@ -1860,6 +1906,7 @@ pub fn run() {
             restart_engine,
             open_data_folder,
             open_releases,
+            install_update,
             set_recording_indicator,
             set_dictation,
             set_shortcuts,

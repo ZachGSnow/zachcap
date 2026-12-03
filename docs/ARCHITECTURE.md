@@ -80,8 +80,9 @@ A voice taken out of a meeting (somebody talking near you) keeps its `meeting_sp
 | Words on a call that try to instruct a model | Other people's text goes to Claude and MCP clients in blocks marked as data; the tools are read-only |
 | Words on a call that run in a notes app | Exports escape HTML, images, code fences, Templater and Dataview |
 | Paths | Plain drive-letter paths only; network and device paths are refused |
-| What the page can open | No opener plugin: fixed commands for the data folder and the releases page |
+| What the page can open | No opener plugin: fixed commands for the data folder, the releases page and the downloaded update; none takes a path from the page |
 | The installer fetching code | It carries a wheel built at release time; setup installs locked, hash-checked files only |
+| An update that isn't ZachCap's | The engine asks GitHub only, over https, follows redirects only to GitHub's hosts and checks the installer's size and SHA-256 against the release. The shell runs it only if Windows trusts its signature (revocation checked), the signer is ZachCap's publisher and it is newer, and holds the file open from the check until it has started |
 
 Not covered: files aren't encrypted beyond what Windows provides (use BitLocker), and the installer isn't signed.
 
@@ -108,6 +109,10 @@ On a 6-core laptop CPU without an NVIDIA GPU:
 | `qwen3.5:4b` through Ollama | All 13 promises of a ten-minute call listed, in about four minutes. It did best of the small models tried, and misreads more than Claude |
 | Leaving out brief voices in a library of 1,000 meetings | 2 s the first time |
 | Counting um and uh in 46 clips of the AMI meeting corpus, with 131 of them | 77% found with the coach's primer and 1 too many, against 7% without. The other words came closer to AMI's word-for-word text too (12.0% word error rate against 17.9%), as Whisper then also keeps repeated words, which is why it's a setting |
+
+## Updates
+
+About asks GitHub's API for the newest release (`update.py`), with `ZachCap/<version>` as the User-Agent and nothing else about the PC. When the release is newer, its CHANGELOG.md at that tag comes too, for what's new. The installer downloads to `updates` in the data folder under a temporary name, and is kept, with its version beside it, once its size and SHA-256 match GitHub's digest for it (or the release's `.sha256` file); a restart doesn't download it again. Installing is the shell's (`update.rs`), so the page never names a file: it opens that installer for reading only, asks Windows whether its signature is trusted, who signed it and what version it is, runs it as an update (`/P /R /UPDATE`: progress only, then ZachCap again) and exits, which stops a recording and the engine as Quit does. A copy run from its source is told to update with git.
 
 ## Building a release
 

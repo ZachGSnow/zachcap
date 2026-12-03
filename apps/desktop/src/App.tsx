@@ -22,9 +22,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useLibraryAsk } from "@/hooks/useLibraryAsk";
 import { usePoll } from "@/hooks/usePoll";
-import { api, connect, isTauri, waitForEngine, type Meeting, type Stats } from "@/lib/engine";
+import { api, connect, isTauri, waitForEngine, type Meeting, type Stats, type UpdateState } from "@/lib/engine";
 import { backText, stoppedText, type EngineExit } from "@/lib/engineStops";
 import { notify, reason } from "@/lib/feedback";
+import { updateWaiting } from "@/lib/update";
 import { AboutView } from "@/views/AboutView";
 import { ActionsView } from "@/views/ActionsView";
 import { AskView } from "@/views/AskView";
@@ -209,6 +210,8 @@ function Shell() {
   const [view, setView] = useState<View>({ name: "meetings" });
   const [importPath, setImportPath] = useState<string | null>(null);
   const { data: stats, error: engineError } = usePoll(() => api<Stats>("/api/stats"), 5000);
+  // Whether About has an update to offer: asked now and then, and on each change of page.
+  const { data: update } = usePoll(() => api<UpdateState>("/api/update"), 10 * 60_000, view.name);
   const [engineStopped, setEngineStopped] = useState<EngineExit | null>(null);
   const [engineBack, setEngineBack] = useState<{ recording: boolean } | null>(null);
   // Kept here, so the conversation (and an answer still on its way) survives looking at
@@ -292,6 +295,7 @@ function Shell() {
         <Sidebar
           view={view}
           openActions={stats?.open_actions ?? 0}
+          updateWaiting={updateWaiting(update)}
           engineOk={!engineError}
           onNavigate={setView}
           onImport={() => void chooseFile()}

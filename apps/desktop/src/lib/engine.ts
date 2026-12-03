@@ -284,6 +284,35 @@ export type About = {
   data: string;
 };
 
+/** Updates from About (update.py): this version, the newest on GitHub as last looked, and
+ * the download of its installer, which the shell checks and runs (install_update). */
+export type UpdateState = {
+  current: string;
+  /** An installed copy; one run from its source is updated with git. */
+  installed: boolean;
+  /** Look for updates on its own: a minute after the start and once a day. */
+  auto: boolean;
+  checking: boolean;
+  checked_at: string | null;
+  /** Why the last look didn't work. */
+  error: string | null;
+  latest: {
+    version: string;
+    published: string;
+    size: number;
+    /** CHANGELOG.md as of that version, when it is newer. */
+    changes: string | null;
+  } | null;
+  newer: boolean;
+  download: {
+    state: "idle" | "downloading" | "ready" | "failed";
+    version: string | null;
+    done: number;
+    total: number;
+    error: string | null;
+  };
+};
+
 export type SearchHit = {
   meeting_id: number;
   title: string;
@@ -524,6 +553,8 @@ export type Settings = {
   export_work_log: boolean;
   /** Listen for um and uh while meetings are processed, for the voice coach. */
   count_fillers?: boolean;
+  /** Look for updates on its own (About): a minute after the start and once a day. */
+  check_updates?: boolean;
   /** When a sound check last heard both sides (null: never). */
   soundcheck_passed: string | null;
   /** Hold the dictation keys to dictate into any app. */
