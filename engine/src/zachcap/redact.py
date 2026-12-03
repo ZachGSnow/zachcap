@@ -47,22 +47,29 @@ def _length(path: Path) -> float:
     return info.frames / info.samplerate
 
 
-def _rewrite(path: Path, start: float, end: float) -> bool:
-    """Zero start..end (seconds into this file) and write the file back in its own format.
-    Returns whether anything changed."""
+Spans = list[tuple[float, float]]  # stretches, in seconds
+
+
+def _rewrite(path: Path, spans: Spans) -> bool:
+    """Zero these stretches (seconds into this file) and write the file back in its own
+    format. Returns whether anything changed."""
     info = sf.info(path)
     if info.frames >= audio.UNKNOWN_LENGTH:
         # The chunk a crash cut off: FFmpeg reads it (as 16 kHz mono) and it is written
         # back finished.
         samples, rate, subtype = audio.decode_media(path)[:, None], audio.RATE, "PCM_16"
     else:
-        # As integers, so every sample outside the stretch comes back bit for bit.
+        # As integers, so every sample outside the stretches comes back bit for bit.
         samples, rate = sf.read(path, dtype="int32", always_2d=True)
         subtype = info.subtype
-    first, last = max(0, round(start * rate)), min(len(samples), round(end * rate))
-    if last <= first:
+    changed = False
+    for start, end in spans:
+        first, last = max(0, round(start * rate)), min(len(samples), round(end * rate))
+        if last > first:
+            samples[first:last] = 0
+            changed = True
+    if not changed:
         return False
-    samples[first:last] = 0
     partial = path.with_name(f"{path.name}.redacting")
     sf.write(partial, samples, rate, subtype=subtype, format=info.format)
     _patiently(lambda: os.replace(partial, path))
@@ -70,9 +77,15 @@ def _rewrite(path: Path, start: float, end: float) -> bool:
 
 
 def silence(folder: Path, start: float, end: float) -> int:
-    """Silence start..end (seconds into the meeting) in every audio file in ``folder``:
-    recorded tracks (chunks, placed after each track's start offset in recording.json)
-    and single-file ones (imported or synthetic). Returns how many files changed."""
+    """Silence start..end (seconds into the meeting) in every audio file in ``folder``.
+    Returns how many files changed."""
+    return silence_tracks(folder, {name: [(start, end)] for name in TRACKS})
+
+
+def silence_tracks(folder: Path, wanted: dict[str, Spans]) -> int:
+    """Silence stretches (seconds into the meeting) of each track in ``wanted``: in its
+    recorded chunks (placed after the track's start offset in recording.json) or its single
+    file (imported or synthetic). Each file is rewritten once. Returns how many changed."""
     offsets: dict[str, float] = {}
     info_path = folder / "recording.json"
     if info_path.exists():
@@ -85,6 +98,9 @@ def silence(folder: Path, start: float, end: float) -> int:
         stale.unlink(missing_ok=True)
     changed = 0
     for name in TRACKS:
+        spans = wanted.get(name) or []
+        if not spans:
+            continue
         chunks = sorted(folder.glob(f"{name}-[0-9][0-9][0-9].flac"))
         if chunks:
             begin = offsets.get(name, 0.0)
@@ -97,15 +113,74 @@ def silence(folder: Path, start: float, end: float) -> int:
                     if index == len(chunks) - 1:
                         continue
                     raise
-                if start < begin + seconds and end > begin:
-                    changed += _rewrite(chunk, start - begin, end - begin)
+                inside = [
+                    (start - begin, end - begin)
+                    for start, end in spans
+                    if start < begin + seconds and end > begin
+                ]
+                if inside:
+                    changed += _rewrite(chunk, inside)
                 begin += seconds
             continue
         for suffix in (".flac", ".wav"):
             path = folder / f"{name}{suffix}"
             if path.exists():
-                changed += _rewrite(path, start, end)
+                changed += _rewrite(path, spans)
     return changed
+
+
+def _without(spans: Spans, kept: Spans) -> Spans:
+    """``spans`` with the parts that reach into any of ``kept`` cut off (both in order)."""
+    out: Spans = []
+    for start, end in spans:
+        pieces = [(start, end)]
+        for keep_start, keep_end in kept:
+            if keep_start >= end:
+                break
+            pieces = [
+                part
+                for first, last in pieces
+                for part in ((first, min(last, keep_start)), (max(first, keep_end), last))
+                if part[1] - part[0] > 0.01
+            ]
+        out += pieces
+    return out
+
+
+def voice_spans(store: Store, meeting_id: int, speaker_id: int) -> Spans:
+    """Where a voice taken out talked on its track, a little wider (AUDIO_PAD), but never
+    into a line of a voice still in the meeting on that track: talking over somebody, they
+    stay heard there. Merged and in order."""
+    speaker = store.speaker(speaker_id)
+    kept = sorted(
+        (max(0.0, row["start"] - AUDIO_PAD), row["end"] + AUDIO_PAD)
+        for row in store.transcript(meeting_id)
+        if row["track"] == speaker["track"]
+    )
+    merged: Spans = []
+    for start, end in store.removed_spans(speaker_id):
+        start, end = max(0.0, start - AUDIO_PAD), end + AUDIO_PAD
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return _without(merged, kept)
+
+
+def silence_voice(store: Store, meeting_id: int, speaker_id: int) -> dict:
+    """Silence a voice taken out in the recording, on its own track, where nobody still in
+    the meeting talks (voice_spans). Can't be undone: bringing it back brings its lines back,
+    not its audio. The caller holds the player's locks and has refused meetings being
+    recorded or processed; a file open in another program raises PermissionError."""
+    meeting = store.meeting(meeting_id)
+    folder = Path(meeting["folder"])
+    if meeting["audio_removed_at"] or not folder.is_dir():
+        return {"audio_files": 0, "seconds": 0.0}
+    spans = voice_spans(store, meeting_id, speaker_id)
+    drop_playback(folder)
+    files = silence_tracks(folder, {store.speaker(speaker_id)["track"]: spans})
+    store.mark_silenced(speaker_id)
+    return {"audio_files": files, "seconds": round(sum(end - start for start, end in spans), 1)}
 
 
 def drop_playback(folder: Path) -> None:

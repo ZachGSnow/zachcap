@@ -65,6 +65,8 @@ Everything is in `%LOCALAPPDATA%\ZachCap` (`ZACHCAP_HOME` overrides it): `zachca
 
 A voice sample is an embedding, not audio. Correcting a name moves it to the right person, and deleting a meeting removes what was learned from it. Ids are never reused, so an old citation can't point at another meeting.
 
+A voice taken out of a meeting (somebody talking near you) keeps its `meeting_speakers` row, marked `removed_at`, and its lines move from `segments` to `removed_lines`. Everything reads `segments`, so the transcript, search, summaries, Ask, exports, the MCP server and ZachCore (through the triggers on `segments`) all go without them, and bringing the voice back moves the lines back. `people.always_removed` takes a person's voice out of each meeting it is recognized in when it is processed; processing a meeting again takes out the voices that sound like the ones taken out of it before (on the same track).
+
 ## Security
 
 | Risk | What is done |

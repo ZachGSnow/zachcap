@@ -62,6 +62,38 @@ export type Speaker = {
   speech_seconds: number | null;
   sample_start: number | null;
   sample_end: number | null;
+  /** Long enough to be learned: it can be taken out of later meetings too. */
+  voiceprint?: boolean;
+};
+
+/** A voice taken out of a meeting (somebody talking in the background): its lines are kept
+ * apart, out of the transcript and everything made from it, until it is brought back. */
+export type RemovedVoice = {
+  id: number;
+  track: "mic" | "system";
+  label: string;
+  person_id: number | null;
+  status: SpeakerStatus;
+  display_name: string;
+  removed_at: string;
+  /** Silenced in the recording too: bringing it back brings its lines, not its audio. */
+  silenced_at: string | null;
+  /** Whom it is, they are taken out of every meeting they're recognized in. */
+  always_removed: number;
+  lines: number;
+  seconds: number;
+};
+
+/** What taking a voice out did. */
+export type TakeOutResult = {
+  lines: number;
+  /** Whom it was learned as, to be taken out of later meetings too. */
+  person: string | null;
+  status: MeetingStatus;
+  audio_files?: number;
+  seconds?: number;
+  /** Silencing it in the recording failed (the voice is out of the transcript anyway). */
+  audio_error?: string;
 };
 
 export type Segment = {
@@ -184,8 +216,12 @@ export type LocalModels = {
 export type MeetingDetail = {
   meeting: Meeting;
   speakers: Speaker[];
+  /** The voices taken out of it, to bring back (missing from an engine before 0.8.0). */
+  removed_voices?: RemovedVoice[];
   segments: Segment[];
   summary: Summary | null;
+  /** A voice was taken out once the summary was written: it may still say what they said. */
+  summary_before_removal?: boolean;
   notes: Note[];
   insights: Insights;
   talk_time: TalkTime[];
@@ -220,6 +256,8 @@ export type Person = {
   org: string | null;
   /** Known from private meetings only: not someone to ask Claude about. */
   private?: boolean;
+  /** Their voice is taken out of every meeting it is recognized in. */
+  always_removed?: number;
 };
 
 export type Stats = {

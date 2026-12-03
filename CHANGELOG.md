@@ -2,6 +2,12 @@
 
 What's new in each version of ZachCap, newest first. It's in the app as well, under **About**. The releases themselves are on [GitHub](https://github.com/ZachGSnow/zachcap/releases).
 
+## Unreleased
+
+### New
+
+- **Take a voice out of a meeting.** Somebody who isn't in the meeting, talking near you, can be taken out of it: on the Speakers tab, or from "Who's this?". Their lines leave the transcript, search, Ask, exports, ZachCore and the summary once it's written again, and stay on this PC to bring back. You can have their voice taken out of later meetings too (under a name, or as Background voice; the People page stops it), silence them in the recording where nobody else is talking (that can't be undone), and give a stray line of theirs to them so it goes too. Processing a meeting again keeps them out.
+
 ## 0.7.0 - 2026-11-26
 
 Help during the call, and summaries your way.

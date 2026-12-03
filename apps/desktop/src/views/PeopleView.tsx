@@ -1,4 +1,14 @@
-import { AudioWaveform, MoreHorizontal, Pencil, Sparkles, Trash2, UserX, Users } from "lucide-react";
+import {
+  AudioWaveform,
+  MoreHorizontal,
+  Pencil,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  UserMinus,
+  UserX,
+  Users,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -76,6 +86,11 @@ export function PeopleView({ onBrief }: { onBrief: (name: string) => void }) {
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium">{person.name}</span>
                       {isMe && person.name !== "You" && <Badge variant="secondary">You</Badge>}
+                      {Boolean(person.always_removed) && (
+                        <Badge variant="outline" title="Their voice is taken out of every meeting it's recognized in">
+                          Taken out
+                        </Badge>
+                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {person.meetings} meeting{person.meetings === 1 ? "" : "s"}
@@ -127,6 +142,23 @@ export function PeopleView({ onBrief }: { onBrief: (name: string) => void }) {
                         <UserX className="size-4" />
                         Forget voice
                       </DropdownMenuItem>
+                      {!isMe && (
+                        <DropdownMenuItem
+                          disabled={!person.always_removed && !person.samples}
+                          onSelect={() => {
+                            const on = !person.always_removed;
+                            void act(
+                              on
+                                ? `${person.name} is taken out of later meetings`
+                                : `${person.name} stays in later meetings`,
+                              () => api(`/api/people/${person.id}/always-removed`, { method: "PUT", json: { on } }),
+                            );
+                          }}
+                        >
+                          {person.always_removed ? <UserCheck className="size-4" /> : <UserMinus className="size-4" />}
+                          {person.always_removed ? "Stop taking out" : "Take out of meetings"}
+                        </DropdownMenuItem>
+                      )}
                       {!isMe && (
                         <>
                           <DropdownMenuSeparator />

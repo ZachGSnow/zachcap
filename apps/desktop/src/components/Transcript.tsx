@@ -1,4 +1,15 @@
-import { AtSign, Check, EyeOff, Hash, MoreHorizontal, Pencil, Play, Search, UserRoundSearch } from "lucide-react";
+import {
+  AtSign,
+  Check,
+  EyeOff,
+  Hash,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Search,
+  UserMinus,
+  UserRoundSearch,
+} from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -21,7 +32,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { api, mediaUrl, type Mention, type Person, type Segment, type Speaker, type TopicFound } from "@/lib/engine";
+import {
+  api,
+  mediaUrl,
+  type Mention,
+  type Person,
+  type RemovedVoice,
+  type Segment,
+  type Speaker,
+  type TopicFound,
+} from "@/lib/engine";
 import { attempt } from "@/lib/feedback";
 import { clock, minutes, UNKNOWN, type SpeakerColor } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -65,11 +85,14 @@ export function WhoIsThis({
   speaker,
   people,
   onNamed,
+  onTakeOut,
 }: {
   meetingId: number;
   speaker: Speaker;
   people: Person[];
   onNamed: () => void;
+  /** Somebody who isn't in the meeting (talking near you): take them out of it instead. */
+  onTakeOut?: (speaker: Speaker) => void;
 }) {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -129,6 +152,20 @@ export function WhoIsThis({
         <Button size="sm" type="submit" disabled={saving || !name.trim()}>
           Save
         </Button>
+        {onTakeOut && (
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-8"
+            type="button"
+            title="Not in the meeting: take them out of it"
+            aria-label={`${speaker.label} isn't in the meeting: take them out of it`}
+            disabled={saving}
+            onClick={() => onTakeOut(speaker)}
+          >
+            <UserMinus className="size-4" />
+          </Button>
+        )}
       </form>
     </div>
   );
@@ -187,7 +224,8 @@ export function NamePrompt({
 }
 
 /** Where a line can move: a voice of this meeting (named or not), or a known person. */
-type LineTarget = { label: string; speakerId?: number; name?: string };
+/** Who a line is given to; ``out``: a voice taken out of the meeting, which takes it out too. */
+type LineTarget = { label: string; speakerId?: number; name?: string; out?: boolean };
 
 /** What a redacted line says instead (as the engine writes it). */
 export const REDACTED = "[redacted]";
@@ -386,6 +424,7 @@ const LINE_MENU_WIDTH = 224; // w-56
 export const Transcript = memo(function Transcript({
   segments,
   speakers,
+  removed,
   people,
   colorOf,
   currentId,
@@ -400,6 +439,8 @@ export const Transcript = memo(function Transcript({
 }: {
   segments: Segment[];
   speakers: Speaker[];
+  /** Voices taken out of the meeting: a line given to one goes out with them. */
+  removed?: RemovedVoice[];
   people: Person[];
   colorOf: (name: string) => SpeakerColor;
   currentId: number | undefined;
@@ -519,7 +560,7 @@ export const Transcript = memo(function Transcript({
         method: "POST",
         json: target.speakerId != null ? { speaker_id: target.speakerId } : { name: target.name },
       });
-      toast.success(`Line moved to ${target.label}`);
+      toast.success(target.out ? `Line taken out with ${target.label}` : `Line moved to ${target.label}`);
       onChanged();
     } catch (error) {
       toast.error("Couldn't move the line", { description: String(error) });
@@ -538,8 +579,9 @@ export const Transcript = memo(function Transcript({
   }, [speakers]);
   const others = useMemo(() => {
     const present = new Set(speakers.filter((s) => s.status === "auto" || s.status === "confirmed").map((s) => s.person_id));
+    for (const voice of removed ?? []) present.add(voice.person_id); // listed with those taken out
     return people.filter((p) => !present.has(p.id)).map((p) => ({ label: p.name, name: p.name }));
-  }, [speakers, people]);
+  }, [speakers, removed, people]);
 
   return (
     <div>
@@ -690,6 +732,21 @@ export const Transcript = memo(function Transcript({
                     {voice.label}
                   </DropdownMenuItem>
                 ))}
+              {removed && removed.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="text-xs text-muted-foreground">Taken out of the meeting</DropdownMenuLabel>
+                  {removed.map((voice) => (
+                    <DropdownMenuItem
+                      key={`out-${voice.id}`}
+                      onSelect={() => void reassign(menu.segment, { label: voice.display_name, speakerId: voice.id, out: true })}
+                    >
+                      <UserMinus className="size-4" />
+                      {voice.display_name}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
               {others.length > 0 && (
                 <>
                   <DropdownMenuSeparator />
