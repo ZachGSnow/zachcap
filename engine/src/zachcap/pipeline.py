@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import apikeys, audio, brief, echo, transcript, vocabulary, voiceprint
+from . import apikeys, audio, brief, coach, echo, transcript, vocabulary, voiceprint
 from .store import CALL_AUDIO, Store
 
 MIN_SPEAKER_SECONDS = 1.5  # shorter clusters are usually noise or cross-talk
@@ -34,10 +34,17 @@ def process(store: Store, meeting_id: int, log: Log = print) -> str:
     store.update_meeting(meeting_id, status="processing")
     started = time.perf_counter()
     try:
-        tracks = _load_tracks(Path(meeting["folder"]), log)
+        folder = Path(meeting["folder"])
+        tracks = _load_tracks(folder, log)
         duration = max(len(a) for a in tracks.values()) / audio.RATE
         vocab = vocabulary.parse(store.setting("vocabulary"))
-        words = _transcribe(store, tracks, duration, log, vocab)
+        # Um and uh for the coach, when it counts them: on your track, out of its words again.
+        listen = coach.your_track(folder, tracks) if coach.counting(store) else None
+        words = _transcribe(store, tracks, duration, log, vocab, listen)
+        sounds: list[tuple[float, float, str]] = []
+        if listen is not None:
+            words[listen], sounds = coach.split_fillers(words[listen])
+            log(f"heard {len(sounds)} um and uh on the {listen} track")
         from .diarize import SETTING, step_for
 
         diarized, separated = _diarize(tracks, words, log, step_for(store.setting(SETTING)))
@@ -73,6 +80,8 @@ def process(store: Store, meeting_id: int, log: Log = print) -> str:
                 )
             else:
                 _store_unseparated(store, meeting_id, utterances, fix)
+            if listen is not None:
+                store.save_fillers(meeting_id, listen, sounds)
             store.update_meeting(meeting_id, duration=round(duration, 3))
             brief.mark(store, meeting_id)
             status = store.refresh_status(meeting_id)
@@ -104,8 +113,14 @@ def _call_playing(call: np.ndarray) -> Callable[[float, float], bool]:
 
 
 def _transcribe(
-    store: Store, tracks: dict, duration: float, log: Log, vocab: vocabulary.Vocabulary
+    store: Store,
+    tracks: dict,
+    duration: float,
+    log: Log,
+    vocab: vocabulary.Vocabulary,
+    listen: str | None = None,
 ) -> dict:
+    """Each track's words. On ``listen``, Whisper is asked for um and uh too (coach.py)."""
     from .asr import Transcriber
 
     log(f"transcribing {duration / 60:.1f} min of audio")
@@ -117,8 +132,10 @@ def _transcribe(
     try:
         language = store.setting("language", "en")
         language = None if language == "auto" else language
+        prompts = {name: coach.primed(hotwords) if name == listen else hotwords for name in tracks}
         words = {
-            name: asr.words(a, language=language, hotwords=hotwords) for name, a in tracks.items()
+            name: asr.words(a, language=language, hotwords=prompts[name])
+            for name, a in tracks.items()
         }
     finally:
         asr.close()  # frees the GPU for the speaker model, even after an error

@@ -43,6 +43,7 @@ from . import (
     brief,
     catchup,
     clients,
+    coach,
     decode_child,
     diarize,
     dictation,
@@ -294,6 +295,7 @@ class SettingsBody(BaseModel):
     ticket_patterns: str | None = None  # how ticket numbers look ("#######, INC-####"); "" off
     topics: str | None = None  # "Topic: word, word", one per line
     also_answer_to: str | None = None  # other names you answer to, comma-separated
+    count_fillers: bool | None = None  # listen for um and uh while processing (coach.py)
     watch_folder: str | None = None  # "" turns the watch folder off
     watch_existing: bool = False  # with watch_folder: import the files already there too
 
@@ -1181,6 +1183,13 @@ def create_app(token: str) -> FastAPI:
     def stats(store: Store = Depends(db)):
         return store.stats()
 
+    @app.get("/api/coach", dependencies=auth)
+    def coach_trend(days: int = 90, store: Store = Depends(db)):
+        """How you spoke in the meetings of the last 30, 90 or 365 days."""
+        if days not in coach.TREND_DAYS:
+            raise HTTPException(status_code=400, detail="Look back 30, 90 or 365 days")
+        return coach.trend(store, days)
+
     # meetings -----------------------------------------------------------------
 
     @app.get("/api/meetings", dependencies=auth)
@@ -1249,6 +1258,8 @@ def create_app(token: str) -> FastAPI:
             # Whether ZachCore may have it, since when, and what of it waits (sender.py).
             "zachcore": sender.meeting_status(store, meeting_id),
             "insights": insights.meeting_insights(store, meeting_id),
+            # How you spoke in it (None if you didn't).
+            "coach": coach.meeting(store, meeting_id),
             "talk_time": [
                 dict(row) for row in store.talk_time(meeting_id, brief.unlisted(store, meeting_id))
             ],
@@ -2690,6 +2701,7 @@ def create_app(token: str) -> FastAPI:
                 # on only with a CUDA GPU (live_on).
                 "live_transcript": live_on(store),
                 "export_work_log": store.setting("export_work_log") == "1",
+                "count_fillers": coach.counting(store),
                 "dictation": store.setting(dictation.SETTING) == "1",
                 "dictation_snippets": store.setting(dictation.SNIPPETS, ""),
                 "shortcuts": shortcuts.current(store),
@@ -2790,6 +2802,8 @@ def create_app(token: str) -> FastAPI:
             store.set_setting("export_work_log", "1" if body.export_work_log else "0")
             if body.export_work_log:  # today's and this week's, right away
                 export.refresh_work_logs(store, date.today())
+        if body.count_fillers is not None:  # for the meetings processed from now on
+            store.set_setting(coach.SETTING, "1" if body.count_fillers else "0")
         if body.export_folder is not None:
             folder = body.export_folder.strip()
             if folder:

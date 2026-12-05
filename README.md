@@ -27,6 +27,7 @@ Teams mixes every remote voice into one stream, so ZachCap separates speakers it
 - **Summaries with names:** decisions, action items with due dates, commitments and open questions, each linked to the moment it was said. By Claude with your own key, or by a model on your PC through Ollama.
 - **Work from them:** an action item tracker, a work log with draft time entries, follow-up emails and ticket notes, clients, tickets and topics.
 - **Find anything:** full-text search, related meetings, and questions across every meeting. A read-only MCP server brings your library to Claude Code or Claude Desktop.
+- **A voice coach for you:** um and uh, filler words, hedging, interrupting, pace and your share of the talk, in each meeting and over months, with what to try. Worked out on your PC.
 - **Sends to ZachCore, if you want:** each meeting's summary, tasks and facts become a note in your own ZachCore server, and come back out when a meeting is made private, deleted or redacted. Off until you turn it on.
 - **Private by design:** audio never leaves the PC, private meetings are never sent anywhere, a spoken password can be redacted, and nothing is lost to a crash.
 - **Dictation** in any app: hold Ctrl+Alt+D, speak, let go.

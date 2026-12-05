@@ -115,6 +115,22 @@ CREATE TABLE IF NOT EXISTS removed_lines (
 );
 CREATE INDEX IF NOT EXISTS removed_lines_by_voice ON removed_lines(meeting_speaker_id);
 
+-- The voice coach's um and uh (coach.py), for the meetings processed with them listened for, and
+-- on which track: Whisper leaves them out of the lines, so each is kept here with its time.
+-- Whose one is, is told by the lines around it.
+CREATE TABLE IF NOT EXISTS fillers_listened (
+    meeting_id  INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+    track       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fillers (
+    id          INTEGER PRIMARY KEY,
+    meeting_id  INTEGER NOT NULL REFERENCES fillers_listened(meeting_id) ON DELETE CASCADE,
+    start       REAL NOT NULL,
+    end         REAL NOT NULL,
+    word        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fillers_by_meeting ON fillers(meeting_id, start);
+
 CREATE TABLE IF NOT EXISTS voice_samples (
     id          INTEGER PRIMARY KEY,
     person_id   INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -584,6 +600,7 @@ class Store:
         you set stays. Voices taken out go with their lines (see removed_voiceprints)."""
         self.db.execute("DELETE FROM segments WHERE meeting_id = ?", (meeting_id,))
         self.db.execute("DELETE FROM removed_lines WHERE meeting_id = ?", (meeting_id,))
+        self.db.execute("DELETE FROM fillers_listened WHERE meeting_id = ?", (meeting_id,))
         self.db.execute("DELETE FROM meeting_speakers WHERE meeting_id = ?", (meeting_id,))
         self.db.execute(
             "UPDATE meetings SET client = NULL, client_source = NULL "
@@ -764,6 +781,47 @@ class Store:
             number += 1
             name = f"{base} {number}"
         return name
+
+    # the voice coach (coach.py) ---------------------------------------------------------
+
+    def my_voices(self, meeting_id: int) -> set[int]:
+        """The voices of a meeting that are you (recognized or named), not taken out."""
+        rows = self.db.execute(
+            "SELECT ms.id FROM meeting_speakers ms JOIN people p ON p.id = ms.person_id "
+            "WHERE ms.meeting_id = ? AND p.is_me = 1 AND ms.status IN ('auto', 'confirmed') "
+            "AND ms.removed_at IS NULL",
+            (meeting_id,),
+        )
+        return {row[0] for row in rows}
+
+    def save_fillers(
+        self, meeting_id: int, track: str, heard: list[tuple[float, float, str]]
+    ) -> None:
+        """The um and uh heard on a track of a meeting being processed, listened for: (start,
+        end, which), none at all too."""
+        self.db.execute(
+            "INSERT OR REPLACE INTO fillers_listened (meeting_id, track) VALUES (?, ?)",
+            (meeting_id, track),
+        )
+        self.db.executemany(
+            "INSERT INTO fillers (meeting_id, start, end, word) VALUES (?, ?, ?, ?)",
+            [(meeting_id, start, end, word) for start, end, word in heard],
+        )
+        self._commit()
+
+    def fillers(self, meeting_id: int) -> tuple[str, list[sqlite3.Row]] | None:
+        """The track um and uh were listened for on in a meeting, and those heard there, in
+        order; None when they weren't listened for."""
+        listened = self.db.execute(
+            "SELECT track FROM fillers_listened WHERE meeting_id = ?", (meeting_id,)
+        ).fetchone()
+        if listened is None:
+            return None
+        heard = self.db.execute(
+            "SELECT start, end, word FROM fillers WHERE meeting_id = ? ORDER BY start",
+            (meeting_id,),
+        ).fetchall()
+        return listened["track"], heard
 
     def voice_named(self, meeting_id: int, name: str | None) -> int | None:
         """The voice of a meeting that a name from its summary (an action item's owner) is: by
@@ -1404,7 +1462,8 @@ class Store:
     def redact_lines(self, meeting_id: int, start: float, end: float) -> tuple[int, int]:
         """Remove what was said between start and end (seconds): lines entirely inside are
         deleted, lines reaching into it become "[redacted]". Returns (deleted, replaced). The
-        lines of voices taken out go the same way, uncounted: they aren't shown."""
+        lines of voices taken out go the same way, uncounted: they aren't shown. So do the um
+        and uh heard in it (coach.py)."""
         deleted = self.db.execute(
             "DELETE FROM segments WHERE meeting_id = ? AND start >= ? AND end <= ?",
             (meeting_id, start, end),
@@ -1420,6 +1479,10 @@ class Store:
         self.db.execute(
             "UPDATE removed_lines SET text = ? WHERE meeting_id = ? AND start < ? AND end > ?",
             (REDACTED, meeting_id, end, start),
+        )
+        self.db.execute(
+            "DELETE FROM fillers WHERE meeting_id = ? AND start < ? AND end > ?",
+            (meeting_id, end, start),
         )
         self._commit()
         return deleted, replaced

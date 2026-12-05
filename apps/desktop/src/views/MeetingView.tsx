@@ -23,6 +23,7 @@ import { toast } from "sonner";
 
 import { AskPanel } from "@/components/AskPanel";
 import { BriefVoices } from "@/components/BriefVoices";
+import { YourSpeaking } from "@/components/Coach";
 import { NotesPanel } from "@/components/NotesPanel";
 import { PlayerBar, type PlayerState } from "@/components/PlayerBar";
 import { PrivateNote } from "@/components/PrivateNote";
@@ -119,11 +120,14 @@ export function MeetingView({
   at,
   onBack,
   onOpen,
+  onCoach,
 }: {
   id: number;
   at?: number;
   onBack: () => void;
   onOpen: (meetingId: number) => void;
+  /** Opens the voice coach. */
+  onCoach?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const { data, error, refresh } = usePoll(() => api<MeetingDetail>(`/api/meetings/${id}`), busy ? 1500 : 0, id);
@@ -1057,6 +1061,7 @@ export function MeetingView({
                     <ConversationStats insights={data.insights} colorOf={colorOf} onSeek={seek} />
                   </div>
                 )}
+                {data.coach && <YourSpeaking coach={data.coach} onSeek={seek} onCoach={onCoach} />}
               </div>
             </TabsContent>
           </Tabs>
