@@ -2,7 +2,9 @@
 
 What's new in each version of ZachCap, newest first. It's in the app as well, under **About**. The releases themselves are on [GitHub](https://github.com/ZachGSnow/zachcap/releases).
 
-## Unreleased
+## 0.8.0 - 2026-12-05
+
+Background voices out, a coach for yours, and signed updates from About.
 
 ### New
 
