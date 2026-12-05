@@ -65,9 +65,12 @@ def process(store: Store, meeting_id: int, log: Log = print) -> str:
             if store.meeting(meeting_id) is None:
                 log("the meeting was deleted while it was being processed")
                 return "deleted"
+            removed = store.removed_voiceprints(meeting_id)  # taken out again when heard again
             store.clear_results(meeting_id)
             if separated:
-                _store_results(store, meeting_id, utterances, diarized, EMBEDDING_MODEL, fix)
+                _store_results(
+                    store, meeting_id, utterances, diarized, EMBEDDING_MODEL, fix, removed
+                )
             else:
                 _store_unseparated(store, meeting_id, utterances, fix)
             store.update_meeting(meeting_id, duration=round(duration, 3))
@@ -169,9 +172,12 @@ def name_speaker(store: Store, meeting_id: int, speaker_ref: str, name: str) -> 
 
 
 def confirm_matches(store: Store, meeting_id: int) -> int:
-    """Accept every automatic match and suggestion in a meeting; returns how many."""
+    """Accept every automatic match and suggestion in a meeting (not of a voice taken out);
+    returns how many."""
     confirmed = 0
     for speaker in store.speakers(meeting_id):
+        if speaker["removed_at"]:
+            continue
         if speaker["status"] in ("auto", "suggested") and speaker["person_name"]:
             name_speaker(store, meeting_id, str(speaker["id"]), speaker["person_name"])
             confirmed += 1
@@ -245,8 +251,16 @@ def _sample_score(seconds: float) -> float:
 
 
 def _store_results(
-    store: Store, meeting_id: int, utterances, diarized, model: str, fix: Callable[[str], str] = str
+    store: Store,
+    meeting_id: int,
+    utterances,
+    diarized,
+    model: str,
+    fix: Callable[[str], str] = str,
+    removed: list[tuple[str, np.ndarray]] = (),
 ) -> None:
+    """``removed``: the voices taken out of the meeting before it was processed again, as
+    (track, voiceprint)."""
     stats: dict[SpeakerKey, dict] = {}
     for track, utts in utterances.items():
         for u in utts:
@@ -324,6 +338,83 @@ def _store_results(
         said = brief.talk_of(merge_same_person(rows, who))
         rows = brief.whole_sentences(rows, {None, *brief.left_out(store, meeting_id, said)})
     store.add_segments(meeting_id, merge_same_person(rows, who))
+    for key, speaker_id in ids.items():
+        if _to_take_out(store, key, matches.get(key), embeddings[key], removed):
+            store.remove_voice(speaker_id)
+
+
+def _to_take_out(
+    store: Store,
+    key: SpeakerKey,
+    match: voiceprint.Match | None,
+    embedding: np.ndarray | None,
+    removed: list[tuple[str, np.ndarray]],
+) -> bool:
+    """Whether a voice just found is taken out of its meeting: it is recognized as someone
+    taken out of every meeting, or it sounds like a voice taken out of this one before it
+    was processed again (on the same track). Never yours."""
+    known = match is not None and match.status in ("auto", "confirmed")
+    if known and match.person_id is not None:
+        person = store.person(match.person_id)
+        if person is not None and person["is_me"]:
+            return False
+        if person is not None and person["always_removed"]:
+            return True
+    before = [print_ for track, print_ in removed if track == key[0]]
+    if embedding is None or not before:
+        return False
+    return voiceprint.person_score(embedding, before, top_k=1) >= voiceprint.AUTO_THRESHOLD
+
+
+def take_out(
+    store: Store, meeting_id: int, speaker_ref: str, later: bool = False, name: str = ""
+) -> dict:
+    """Take a voice out of its meeting (someone talking in the background): its lines leave
+    the transcript and everything made from it, and can be brought back. With ``later``,
+    the voice is learned as somebody (``name``; the person it is; else "Background voice")
+    who is taken out of every meeting they are recognized in from now on. Never yours.
+    Returns {"lines": how many left, "person": that somebody or None}."""
+    speaker = resolve_speaker(store, meeting_id, speaker_ref)
+    if speaker["removed_at"]:
+        raise ValueError("That voice is taken out already")
+    me = store.me()
+    if speaker["person_id"] == me["id"] and speaker["status"] in ("auto", "confirmed"):
+        raise ValueError("That's your voice: it stays. If it isn't you, name it first.")
+    if later and speaker["embedding"] is None:
+        raise ValueError(
+            "That voice talked too little to be recognized in later meetings. "
+            "Take it out of this meeting only."
+        )
+    person = None
+    with store.transaction():
+        if later:
+            known = speaker["status"] in ("auto", "confirmed") and speaker["person_id"]
+            wanted = " ".join(name.split())
+            if not wanted and known:
+                wanted = store.person(speaker["person_id"])["name"]
+            wanted = wanted or store.unused_name("Background voice")
+            if wanted.lower() in {"you", "me"} or store.person_id(wanted, False) == me["id"]:
+                raise ValueError("That's your name: your voice is never taken out")
+            name_speaker(store, meeting_id, str(speaker["id"]), wanted)
+            person = wanted
+            store.set_always_removed(store.person_id(wanted), True)
+        lines = store.remove_voice(speaker["id"])
+        brief.mark(store, meeting_id)  # with less talk, another voice may be brief, or not
+        store.refresh_status(meeting_id)
+    return {"lines": lines, "person": person}
+
+
+def bring_back(store: Store, meeting_id: int, speaker_ref: str) -> int:
+    """Put a voice taken out back in its meeting; returns how many lines came back. Whether
+    their voice is taken out of later meetings is left as it is (the People page)."""
+    speaker = resolve_speaker(store, meeting_id, speaker_ref)
+    if not speaker["removed_at"]:
+        raise ValueError("That voice isn't taken out")
+    with store.transaction():
+        lines = store.bring_back_voice(speaker["id"])
+        brief.mark(store, meeting_id)  # it may be one to leave out, or make another one so
+        store.refresh_status(meeting_id)
+    return lines
 
 
 def merge_same_person(rows: list[tuple], who: dict, max_gap: float = 1.5) -> list[tuple]:

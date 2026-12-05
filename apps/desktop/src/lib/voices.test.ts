@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { Segment, Speaker, SpeakerStatus } from "./engine";
-import { isBy, leftOut, leftOutLabel, listedVoices, saidLabel, voiceName } from "./voices";
+import type { Person, Segment, Speaker, SpeakerStatus } from "./engine";
+import {
+  canTakeOut,
+  isBy,
+  leftOut,
+  leftOutLabel,
+  listedVoices,
+  saidLabel,
+  takeOutStart,
+  voiceName,
+} from "./voices";
 
 const voice = (id: number, label: string, status: SpeakerStatus, speech_seconds = 5): Speaker => ({
   id,
@@ -79,5 +88,41 @@ describe("a listed speaker's lines", () => {
     expect(isBy({ speaker: "Dana", speaker_status: "auto" }, "Unknown")).toBe(false);
     expect(isBy({ speaker: "Unknown", speaker_status: null }, "Unknown")).toBe(true);
     expect(isBy({ speaker: "Unknown", speaker_status: "left_out" }, "Unknown")).toBe(false);
+  });
+});
+
+describe("taking a voice out of a meeting", () => {
+  const person = (id: number, name: string, more: Partial<Person> = {}): Person => ({
+    id,
+    name,
+    is_me: 0,
+    samples: 1,
+    meetings: 1,
+    talk_seconds: 60,
+    last_seen: null,
+    org: null,
+    ...more,
+  });
+  const people = [
+    person(1, "You", { is_me: 1 }),
+    person(2, "Dana"),
+    person(3, "Background voice", { always_removed: 1 }),
+  ];
+  const of = (status: SpeakerStatus, person_id: number | null) => ({ status, person_id });
+
+  it("is offered for anybody's voice but yours", () => {
+    expect(canTakeOut(of("confirmed", 1), people)).toBe(false);
+    expect(canTakeOut(of("auto", 1), people)).toBe(false);
+    expect(canTakeOut(of("suggested", 1), people)).toBe(true); // only maybe you
+    expect(canTakeOut(of("auto", 2), people)).toBe(true);
+    expect(canTakeOut(of("unknown", null), people)).toBe(true);
+  });
+
+  it("starts out of later meetings too for somebody taken out of every meeting, or like them", () => {
+    expect(takeOutStart(of("unknown", null), people)).toEqual({ later: false, name: "" });
+    expect(takeOutStart(of("auto", 2), people)).toEqual({ later: false, name: "" });
+    expect(takeOutStart(of("auto", 3), people)).toEqual({ later: true, name: "" });
+    expect(takeOutStart(of("suggested", 3), people)).toEqual({ later: true, name: "Background voice" });
+    expect(takeOutStart(of("suggested", 2), people)).toEqual({ later: false, name: "" });
   });
 });

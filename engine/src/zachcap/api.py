@@ -108,6 +108,16 @@ class RedactBody(BaseModel):
     end: float
 
 
+class TakeOutBody(BaseModel):
+    later: bool = False  # out of every later meeting they are recognized in, too
+    name: str = ""  # who they are, for that (else whom the voice is, or "Background voice")
+    silence: bool = False  # silenced in the recording, too (can't be undone)
+
+
+class AlwaysRemovedBody(BaseModel):
+    on: bool
+
+
 class LineSpeakerBody(BaseModel):
     name: str | None = None  # a person, by name
     speaker_id: int | None = None  # or a voice of the same meeting, named or not
@@ -1195,9 +1205,17 @@ def create_app(token: str) -> FastAPI:
     @app.get("/api/meetings/{meeting_id}", dependencies=auth)
     def get_meeting(meeting_id: int, store: Store = Depends(db)):
         meeting = meeting_or_404(store, meeting_id)
+        # Whether each voice can be learned, to be taken out of later meetings too.
         speakers = [
-            {k: s[k] for k in s.keys() if k != "embedding"} for s in store.speakers(meeting_id)
+            {
+                **{k: s[k] for k in s.keys() if k != "embedding"},
+                "voiceprint": s["embedding"] is not None,
+            }
+            for s in store.speakers(meeting_id)
+            if not s["removed_at"]
         ]
+        removed = [dict(row) for row in store.removed_voices(meeting_id)]
+        summary = store.summary(meeting_id)
         client = clients.of_meeting(store, meeting)
         return {
             "meeting": {
@@ -1210,8 +1228,14 @@ def create_app(token: str) -> FastAPI:
             "clients_heard": client["clients"],
             "clients_known": clients.known(store),
             "speakers": speakers,
+            # The voices taken out of it (someone talking in the background), to bring back.
+            "removed_voices": removed,
             "segments": [dict(row) for row in store.transcript(meeting_id)],
-            "summary": store.summary(meeting_id),
+            "summary": summary,
+            # A voice was taken out once the summary was written: it may still say what
+            # they said, until it is written again.
+            "summary_before_removal": summary is not None
+            and any(voice["removed_at"] >= summary["created_at"] for voice in removed),
             # A summary, a document or an answer being written on this PC now: by which
             # model, the part it's on of how many (0: it waits for its turn; one past them:
             # it puts them together). And those documents and answers that were.
@@ -1908,8 +1932,11 @@ def create_app(token: str) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        out = store.segment(segment_id) is None  # given to a voice taken out, it went with it
+        if out:
+            privacy.redacted(meeting_id)  # what Ask found in it isn't sent again
         export.auto_export(store, meeting_id)
-        return {"ok": True}
+        return {"ok": True, "taken_out": out}
 
     @app.patch("/api/segments/{segment_id}", dependencies=auth)
     def edit_line(segment_id: int, body: LineTextBody, store: Store = Depends(db)):
@@ -1984,17 +2011,8 @@ def create_app(token: str) -> FastAPI:
             raise HTTPException(status_code=400, detail="Redact at most 15 minutes at a time")
         if meeting["duration"] and start >= meeting["duration"]:
             raise HTTPException(status_code=400, detail="That's after the end of the meeting")
-        folder = Path(meeting["folder"])
-        # Hold the player's locks: a mix being built now would bring the words back.
-        with _playback_locks_guard:
-            locks = [
-                _playback_locks.setdefault(folder / name, threading.Lock())
-                for name in redact.PLAYBACK
-            ]
-        for lock in locks:
-            lock.acquire()
         try:
-            with only_job(meeting_id, "redacting"):
+            with _holding_player(Path(meeting["folder"])), only_job(meeting_id, "redacting"):
                 result = redact.redact(
                     store, meeting_id, start, end, with_audio=not meeting["audio_removed_at"]
                 )
@@ -2007,9 +2025,6 @@ def create_app(token: str) -> FastAPI:
             raise HTTPException(
                 status_code=500, detail=f"Couldn't rewrite the audio: {exc.strerror or exc}"
             ) from exc
-        finally:
-            for lock in locks:
-                lock.release()
         privacy.redacted(meeting_id)  # what Ask found in it before isn't sent again
         forget_written(meeting_id)
         redact_live(meeting_id, start, end)
@@ -2022,6 +2037,90 @@ def create_app(token: str) -> FastAPI:
             "audio_removed": bool(meeting["audio_removed_at"]),
             "has_summary": store.summary(meeting_id) is not None,
         }
+
+    # voices taken out of a meeting (someone talking in the background) ---------------------
+
+    def taken_out(store: Store, meeting_id: int, speaker_id: int):
+        speaker = store.speaker(speaker_id)
+        if speaker is None or speaker["meeting_id"] != meeting_id:
+            raise HTTPException(status_code=404, detail="That voice isn't in this meeting")
+        return speaker
+
+    def silence_in_recording(store: Store, meeting, speaker_id: int) -> dict:
+        """Silences a voice taken out in the recording. The caller holds the meeting's job."""
+        if meeting["audio_removed_at"]:
+            raise HTTPException(status_code=400, detail="This meeting's recording was deleted")
+        try:
+            with _holding_player(Path(meeting["folder"])):
+                return redact.silence_voice(store, meeting["id"], speaker_id)
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="The recording is open in another program, so they weren't silenced "
+                "in it. Close it and choose Silence in the recording again.",
+            ) from exc
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Couldn't rewrite the audio: {exc.strerror or exc}"
+            ) from exc
+
+    @app.post("/api/meetings/{meeting_id}/speakers/{speaker_id}/take-out", dependencies=auth)
+    def take_out_voice(
+        meeting_id: int, speaker_id: int, body: TakeOutBody, store: Store = Depends(db)
+    ):
+        """Take a voice out of a meeting (someone talking in the background): its lines leave
+        the transcript, search and everything made from them, and can be brought back. With
+        ``later``, their voice is taken out of later meetings too; with ``silence``, out of
+        the recording (which can't be undone, and is done last: when it fails, the voice is
+        out of the transcript and ``audio_error`` says why)."""
+        meeting = meeting_or_404(store, meeting_id)
+        refuse_if_busy(meeting)
+        taken_out(store, meeting_id, speaker_id)
+        with only_job(meeting_id, "taking a voice out"):
+            try:
+                result = pipeline.take_out(
+                    store, meeting_id, str(speaker_id), body.later, body.name
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            privacy.redacted(meeting_id)  # what Ask found in their lines isn't sent again
+            forget_written(meeting_id)
+            heard: dict = {}
+            if body.silence and not meeting["audio_removed_at"]:
+                try:
+                    heard = silence_in_recording(store, meeting, speaker_id)
+                except HTTPException as exc:
+                    heard = {"audio_error": exc.detail}
+        tickets.fill(store, meeting_id)  # a ticket number they said goes with them
+        export.auto_export(store, meeting_id)
+        return {**result, **heard, "status": store.meeting(meeting_id)["status"]}
+
+    @app.post("/api/meetings/{meeting_id}/speakers/{speaker_id}/bring-back", dependencies=auth)
+    def bring_back_voice(meeting_id: int, speaker_id: int, store: Store = Depends(db)):
+        """Put a voice taken out back in its meeting, lines and all (not its audio, if it was
+        silenced in the recording)."""
+        meeting = meeting_or_404(store, meeting_id)
+        refuse_if_busy(meeting)
+        taken_out(store, meeting_id, speaker_id)
+        with only_job(meeting_id, "bringing a voice back"):
+            try:
+                lines = pipeline.bring_back(store, meeting_id, str(speaker_id))
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        tickets.fill(store, meeting_id)
+        export.auto_export(store, meeting_id)
+        return {"lines": lines, "status": store.meeting(meeting_id)["status"]}
+
+    @app.post("/api/meetings/{meeting_id}/speakers/{speaker_id}/silence", dependencies=auth)
+    def silence_voice(meeting_id: int, speaker_id: int, store: Store = Depends(db)):
+        """Silence a voice taken out in the recording, where nobody still in the meeting
+        talks. Can't be undone."""
+        meeting = meeting_or_404(store, meeting_id)
+        refuse_if_busy(meeting)
+        if not taken_out(store, meeting_id, speaker_id)["removed_at"]:
+            raise HTTPException(status_code=400, detail="Take the voice out first")
+        with only_job(meeting_id, "silencing a voice"):
+            return silence_in_recording(store, meeting, speaker_id)
 
     @app.post("/api/import", dependencies=auth)
     def import_recording(body: ImportBody, store: Store = Depends(db)):
@@ -2120,6 +2219,19 @@ def create_app(token: str) -> FastAPI:
     @app.get("/api/clients", dependencies=auth)
     def list_clients(store: Store = Depends(db)):
         return clients.known(store)
+
+    @app.put("/api/people/{person_id}/always-removed", dependencies=auth)
+    def set_always_removed(person_id: int, body: AlwaysRemovedBody, store: Store = Depends(db)):
+        """Whether a person's voice is taken out of the meetings it is recognized in from now
+        on (never yours). Meetings already processed stay as they are: a voice is brought back
+        or taken out on its meeting's page."""
+        person = store.person(person_id)
+        if person is None:
+            raise HTTPException(status_code=404, detail="No such person")
+        if person["is_me"] and body.on:
+            raise HTTPException(status_code=400, detail="Your voice is never taken out")
+        store.set_always_removed(person_id, body.on)
+        return {"always_removed": body.on}
 
     @app.delete("/api/people/{person_id}/voice", dependencies=auth)
     def forget_voice(person_id: int, store: Store = Depends(db)):
@@ -2760,6 +2872,23 @@ def create_app(token: str) -> FastAPI:
 
 _playback_locks: dict[Path, threading.Lock] = {}
 _playback_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _holding_player(folder: Path):
+    """Holds the player's locks of a meeting's folder while its tracks are silenced: a mix
+    built meanwhile would bring the words back."""
+    with _playback_locks_guard:
+        locks = [
+            _playback_locks.setdefault(folder / name, threading.Lock()) for name in redact.PLAYBACK
+        ]
+    for lock in locks:
+        lock.acquire()
+    try:
+        yield
+    finally:
+        for lock in locks:
+            lock.release()
 
 
 def _playback_file(folder: Path, track: str = "mix") -> Path:

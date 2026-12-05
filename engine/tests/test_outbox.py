@@ -482,8 +482,9 @@ def rows(path: Path, skip: tuple[str, ...] = ()) -> dict[str, list]:
     return found
 
 
-NEW = ("sends", "outbox", "items_gone", "left_at", "changes")  # ("changes" only counts)
-ADDED = ("uid", "voice_id", "quote")  # columns added to tables a library had
+# Tables added since ("changes" only counts), and columns added to tables a library had.
+NEW = ("sends", "outbox", "items_gone", "left_at", "changes", "removed_lines")
+ADDED = ("uid", "voice_id", "quote", "removed_at", "silenced_at", "always_removed")
 
 
 def test_a_library_made_by_0_5_0_keeps_everything_and_sends_nothing(old: Path):

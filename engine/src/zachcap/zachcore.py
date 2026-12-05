@@ -169,7 +169,8 @@ def _voices(store: Store, meeting_id: int) -> dict[int, sqlite3.Row]:
         for row in store.db.execute(
             "SELECT ms.id, ms.label, ms.status, p.uid, p.name, p.org, p.is_me, "
             f"{IN_SHARED} AS shared FROM meeting_speakers ms "
-            "LEFT JOIN people p ON p.id = ms.person_id WHERE ms.meeting_id = ?",
+            "LEFT JOIN people p ON p.id = ms.person_id "
+            "WHERE ms.meeting_id = ? AND ms.removed_at IS NULL",  # taken out: not there
             (meeting_id,),
         )
     }

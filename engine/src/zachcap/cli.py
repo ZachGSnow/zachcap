@@ -51,6 +51,8 @@ def _show(store: Store, meeting_id: int) -> None:
             detail = s["status"].replace("_", " ")
             if s["status"] in ("auto", "suggested") and s["person_name"]:
                 detail += f" {s['person_name']} ({s['match_score']:.2f})"
+            if s["removed_at"]:
+                detail += ", taken out"
             print(
                 f"  #{s['id']:<4} {s['label']:<14} {s['track']:<7} "
                 f"{s['speech_seconds'] or 0:6.1f} s  {detail}"

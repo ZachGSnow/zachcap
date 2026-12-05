@@ -1,4 +1,4 @@
-import type { Segment, Speaker } from "@/lib/engine";
+import type { Person, Segment, Speaker } from "@/lib/engine";
 import { minutes } from "@/lib/format";
 
 /** A voice left out of a meeting's speakers, since it was heard only briefly and nobody is known
@@ -52,4 +52,26 @@ export function voiceName(voice: Pick<Speaker, "status" | "label" | "display_nam
  * voice, which are listed when there are many, but it isn't one of them. */
 export function isBy(line: Pick<Segment, "speaker" | "speaker_status">, speaker: string): boolean {
   return line.speaker === speaker && line.speaker_status !== "left_out";
+}
+
+/** Whom a voice is for sure (named, or recognized by voice), if anybody. */
+export function knownAs(voice: Pick<Speaker, "status" | "person_id">, people: Person[]): Person | undefined {
+  const sure = voice.status === "auto" || voice.status === "confirmed";
+  return sure ? people.find((person) => person.id === voice.person_id) : undefined;
+}
+
+/** Whether a voice can be taken out of its meeting: never yours. */
+export function canTakeOut(voice: Pick<Speaker, "status" | "person_id">, people: Person[]): boolean {
+  return !knownAs(voice, people)?.is_me;
+}
+
+/** How taking a voice out starts: out of later meetings too when it's somebody taken out of
+ * every meeting, or sounds like them (then it's most likely them again: their name). */
+export function takeOutStart(
+  voice: Pick<Speaker, "status" | "person_id">,
+  people: Person[],
+): { later: boolean; name: string } {
+  if (knownAs(voice, people)?.always_removed) return { later: true, name: "" };
+  const usual = voice.status === "suggested" ? people.find((p) => p.id === voice.person_id) : undefined;
+  return usual?.always_removed ? { later: true, name: usual.name } : { later: false, name: "" };
 }

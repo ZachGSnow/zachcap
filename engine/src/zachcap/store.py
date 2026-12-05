@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS people (
     is_me       INTEGER NOT NULL DEFAULT 0,
     org         TEXT,                               -- the client they work for
     notes       TEXT,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    always_removed INTEGER NOT NULL DEFAULT 0       -- 1: their voice is taken out of meetings
 );
 
 CREATE TABLE IF NOT EXISTS meeting_speakers (
@@ -67,7 +68,9 @@ CREATE TABLE IF NOT EXISTS meeting_speakers (
     embedding       BLOB,
     speech_seconds  REAL,
     sample_start    REAL,
-    sample_end      REAL
+    sample_end      REAL,
+    removed_at      TEXT,                           -- taken out of the meeting (removed_lines)
+    silenced_at     TEXT                            -- and silenced in the recording
 );
 
 CREATE TABLE IF NOT EXISTS segments (
@@ -95,6 +98,22 @@ CREATE TRIGGER IF NOT EXISTS segments_au AFTER UPDATE ON segments BEGIN
     INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
     INSERT INTO segments_fts(rowid, text) VALUES (new.id, new.text);
 END;
+
+-- The lines of a voice taken out of its meeting (someone talking in the background): out of
+-- segments, so the transcript, search, summaries, Ask, exports and ZachCore all go without
+-- them, and kept here to be put back. They go with the voice (a meeting processed again).
+CREATE TABLE IF NOT EXISTS removed_lines (
+    id                  INTEGER PRIMARY KEY,
+    meeting_id          INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    meeting_speaker_id  INTEGER NOT NULL REFERENCES meeting_speakers(id) ON DELETE CASCADE,
+    track               TEXT NOT NULL,
+    start               REAL NOT NULL,
+    end                 REAL NOT NULL,
+    text                TEXT NOT NULL,
+    confidence          REAL,
+    edited              INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS removed_lines_by_voice ON removed_lines(meeting_speaker_id);
 
 CREATE TABLE IF NOT EXISTS voice_samples (
     id          INTEGER PRIMARY KEY,
@@ -293,6 +312,10 @@ class Store:
         )
         # The words of the line it was agreed in, as the summary quoted them (checked there).
         self._add_column("action_items", "quote", "TEXT")
+        # Voices taken out of a meeting, and people whose voice is taken out of every meeting.
+        self._add_column("meeting_speakers", "removed_at", "TEXT")
+        self._add_column("meeting_speakers", "silenced_at", "TEXT")
+        self._add_column("people", "always_removed", "INTEGER NOT NULL DEFAULT 0")
         if self.version() < VERSION:
             self.db.execute(f"PRAGMA user_version = {VERSION}")
             self.db.commit()
@@ -558,8 +581,9 @@ class Store:
     def clear_results(self, meeting_id: int) -> None:
         """Forget a meeting's transcript and speakers before processing it again, and a
         client kept from those speakers: it follows the people found this time. A client
-        you set stays."""
+        you set stays. Voices taken out go with their lines (see removed_voiceprints)."""
         self.db.execute("DELETE FROM segments WHERE meeting_id = ?", (meeting_id,))
+        self.db.execute("DELETE FROM removed_lines WHERE meeting_id = ?", (meeting_id,))
         self.db.execute("DELETE FROM meeting_speakers WHERE meeting_id = ?", (meeting_id,))
         self.db.execute(
             "UPDATE meetings SET client = NULL, client_source = NULL "
@@ -571,7 +595,7 @@ class Store:
     def refresh_status(self, meeting_id: int) -> str:
         open_speakers = self.db.execute(
             "SELECT COUNT(*) FROM meeting_speakers "
-            "WHERE meeting_id = ? AND status IN ('suggested', 'unknown')",
+            "WHERE meeting_id = ? AND status IN ('suggested', 'unknown') AND removed_at IS NULL",
             (meeting_id,),
         ).fetchone()[0]
         status = "needs_names" if open_speakers else "ready"
@@ -629,11 +653,124 @@ class Store:
         )
         self._commit()
 
+    # voices taken out of a meeting (someone talking in the background) ---------
+
+    def remove_voice(self, speaker_id: int) -> int:
+        """Take a voice out of its meeting: its lines move to removed_lines, where the
+        transcript, search and everything made from them don't find them. Returns how many
+        lines moved (0 when it was out already)."""
+        with self.transaction():
+            marked = self.db.execute(
+                "UPDATE meeting_speakers SET removed_at = datetime('now') "
+                "WHERE id = ? AND removed_at IS NULL",
+                (speaker_id,),
+            ).rowcount
+            if not marked:
+                return 0
+            self.db.execute(
+                "INSERT INTO removed_lines (meeting_id, meeting_speaker_id, track, start, end, "
+                "text, confidence, edited) SELECT meeting_id, meeting_speaker_id, track, start, "
+                "end, text, confidence, edited FROM segments WHERE meeting_speaker_id = ? "
+                "ORDER BY start",
+                (speaker_id,),
+            )
+            return self.db.execute(
+                "DELETE FROM segments WHERE meeting_speaker_id = ?", (speaker_id,)
+            ).rowcount
+
+    def bring_back_voice(self, speaker_id: int) -> int:
+        """Put a voice taken out back in its meeting, lines and all (as new lines). Returns
+        how many lines came back."""
+        with self.transaction():
+            back = self.db.execute(
+                "UPDATE meeting_speakers SET removed_at = NULL "
+                "WHERE id = ? AND removed_at IS NOT NULL",
+                (speaker_id,),
+            ).rowcount
+            if not back:
+                return 0
+            self.db.execute(
+                "INSERT INTO segments (meeting_id, meeting_speaker_id, track, start, end, text, "
+                "confidence, edited) SELECT meeting_id, meeting_speaker_id, track, start, end, "
+                "text, confidence, edited FROM removed_lines WHERE meeting_speaker_id = ? "
+                "ORDER BY start",
+                (speaker_id,),
+            )
+            return self.db.execute(
+                "DELETE FROM removed_lines WHERE meeting_speaker_id = ?", (speaker_id,)
+            ).rowcount
+
+    def removed_voices(self, meeting_id: int) -> list[sqlite3.Row]:
+        """A meeting's voices taken out, the first taken out first, with their lines and
+        seconds, and whether they are someone taken out of every meeting."""
+        return self.db.execute(
+            "SELECT ms.id, ms.track, ms.label, ms.person_id, ms.status, ms.removed_at, "
+            f"ms.silenced_at, {SPEAKER_NAME} AS display_name, "
+            "COALESCE(p.always_removed, 0) AS always_removed, "
+            "COUNT(r.id) AS lines, COALESCE(SUM(r.end - r.start), 0) AS seconds "
+            "FROM meeting_speakers ms LEFT JOIN people p ON p.id = ms.person_id "
+            "LEFT JOIN removed_lines r ON r.meeting_speaker_id = ms.id "
+            "WHERE ms.meeting_id = ? AND ms.removed_at IS NOT NULL "
+            "GROUP BY ms.id ORDER BY ms.removed_at, ms.id",
+            (meeting_id,),
+        ).fetchall()
+
+    def removed_spans(self, speaker_id: int) -> list[tuple[float, float]]:
+        """When a voice taken out talked (its lines' times), in order."""
+        return [
+            (row["start"], row["end"])
+            for row in self.db.execute(
+                "SELECT start, end FROM removed_lines WHERE meeting_speaker_id = ? ORDER BY start",
+                (speaker_id,),
+            )
+        ]
+
+    def mark_silenced(self, speaker_id: int) -> None:
+        """A voice taken out was silenced in the recording: its "Who's this?" sample would
+        play silence now, so it has none."""
+        self.db.execute(
+            "UPDATE meeting_speakers SET silenced_at = datetime('now'), sample_start = NULL, "
+            "sample_end = NULL WHERE id = ?",
+            (speaker_id,),
+        )
+        self._commit()
+
+    def removed_voiceprints(self, meeting_id: int) -> list[tuple[str, np.ndarray]]:
+        """The voices taken out of a meeting, as (track, voiceprint): processing it again takes
+        the voices that sound like them out again."""
+        return [
+            (row["track"], from_blob(row["embedding"]))
+            for row in self.db.execute(
+                "SELECT track, embedding FROM meeting_speakers WHERE meeting_id = ? "
+                "AND removed_at IS NOT NULL AND embedding IS NOT NULL",
+                (meeting_id,),
+            )
+        ]
+
+    def set_always_removed(self, person_id: int, on: bool) -> None:
+        """Whether a person's voice is taken out of every meeting it is recognized in (never
+        yours)."""
+        self.db.execute(
+            "UPDATE people SET always_removed = ? WHERE id = ? AND is_me = 0",
+            (int(on), person_id),
+        )
+        self._commit()
+
+    def unused_name(self, base: str) -> str:
+        """``base``, or "``base`` 2", "``base`` 3"..., whichever nobody is called yet."""
+        taken = {row["name"].casefold() for row in self.db.execute("SELECT name FROM people")}
+        name, number = base, 1
+        while name.casefold() in taken:
+            number += 1
+            name = f"{base} {number}"
+        return name
+
     def voice_named(self, meeting_id: int, name: str | None) -> int | None:
         """The voice of a meeting that a name from its summary (an action item's owner) is: by
         its label ("Speaker 2"), the name Claude saw it as ("Dana Lee", "Speaker 2 (Dana?)",
         you), or else by the name or first name of whom it is or is suggested to be. None for
-        Unassigned, a voice left out, somebody who didn't speak, or a name two people have."""
+        Unassigned, a voice left out or taken out, somebody who didn't speak, or a name two
+        people have."""
         wanted = _folded(name or "")
         if not wanted:
             return None
@@ -641,7 +778,7 @@ class Store:
             "SELECT ms.id, ms.label, ms.status, ms.speech_seconds, ms.person_id, p.name, "
             f"p.is_me, {IN_SHARED} AS shared FROM meeting_speakers ms "
             "LEFT JOIN people p ON p.id = ms.person_id "
-            "WHERE ms.meeting_id = ? AND ms.status != 'left_out'",
+            "WHERE ms.meeting_id = ? AND ms.status != 'left_out' AND ms.removed_at IS NULL",
             (meeting_id,),
         ).fetchall()
         shown_as, named_as = [], []
@@ -1063,11 +1200,12 @@ class Store:
 
     def meetings_counting(self, person_id: int) -> list[sqlite3.Row]:
         """The meetings someone counts in for their client (named or recognized by voice,
-        not only suggested) that follow their people: no client set or kept on them."""
+        not only suggested, and not taken out) that follow their people: no client set or kept
+        on them."""
         return self.db.execute(
             "SELECT * FROM meetings WHERE client_source IS NULL AND COALESCE(client, '') = '' "
             "AND id IN (SELECT meeting_id FROM meeting_speakers WHERE person_id = ? "
-            "AND status IN ('auto', 'confirmed'))",
+            "AND status IN ('auto', 'confirmed') AND removed_at IS NULL)",
             (person_id,),
         ).fetchall()
 
@@ -1227,7 +1365,8 @@ class Store:
         self, segment_id: int, name: str | None = None, speaker_id: int | None = None
     ) -> int:
         """Give one transcript line to another voice of the same meeting (speaker_id), even
-        an unnamed one, or to a person by name (created if new). Returns the meeting."""
+        an unnamed one, or to a person by name (created if new). A voice taken out of the
+        meeting takes the line out with it. Returns the meeting."""
         segment = self.db.execute("SELECT * FROM segments WHERE id = ?", (segment_id,)).fetchone()
         if segment is None:
             raise ValueError("No such line")
@@ -1239,10 +1378,18 @@ class Store:
             speaker_id = self._speaker_for_person(segment, name)
         else:
             raise ValueError("Say who said it")
-        self.db.execute(
-            "UPDATE segments SET meeting_speaker_id = ? WHERE id = ?", (speaker_id, segment_id)
-        )
-        self._commit()
+        with self.transaction():
+            self.db.execute(
+                "UPDATE segments SET meeting_speaker_id = ? WHERE id = ?", (speaker_id, segment_id)
+            )
+            if self.speaker(speaker_id)["removed_at"]:
+                self.db.execute(
+                    "INSERT INTO removed_lines (meeting_id, meeting_speaker_id, track, start, "
+                    "end, text, confidence, edited) SELECT meeting_id, meeting_speaker_id, "
+                    "track, start, end, text, confidence, edited FROM segments WHERE id = ?",
+                    (segment_id,),
+                )
+                self.db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
         return segment["meeting_id"]
 
     def segment(self, segment_id: int) -> sqlite3.Row | None:
@@ -1256,7 +1403,8 @@ class Store:
 
     def redact_lines(self, meeting_id: int, start: float, end: float) -> tuple[int, int]:
         """Remove what was said between start and end (seconds): lines entirely inside are
-        deleted, lines reaching into it become "[redacted]". Returns (deleted, replaced)."""
+        deleted, lines reaching into it become "[redacted]". Returns (deleted, replaced). The
+        lines of voices taken out go the same way, uncounted: they aren't shown."""
         deleted = self.db.execute(
             "DELETE FROM segments WHERE meeting_id = ? AND start >= ? AND end <= ?",
             (meeting_id, start, end),
@@ -1265,6 +1413,14 @@ class Store:
             "UPDATE segments SET text = ? WHERE meeting_id = ? AND start < ? AND end > ?",
             (REDACTED, meeting_id, end, start),
         ).rowcount
+        self.db.execute(
+            "DELETE FROM removed_lines WHERE meeting_id = ? AND start >= ? AND end <= ?",
+            (meeting_id, start, end),
+        )
+        self.db.execute(
+            "UPDATE removed_lines SET text = ? WHERE meeting_id = ? AND start < ? AND end > ?",
+            (REDACTED, meeting_id, end, start),
+        )
         self._commit()
         return deleted, replaced
 
@@ -1325,7 +1481,8 @@ class Store:
         person = me["id"] if name.strip().lower() in {"you", "me"} else self.person_id(name)
         speaker = self.db.execute(
             "SELECT id FROM meeting_speakers WHERE meeting_id = ? AND person_id = ? "
-            "AND status IN ('auto', 'confirmed') ORDER BY track = ? DESC LIMIT 1",
+            "AND status IN ('auto', 'confirmed') "
+            "ORDER BY track = ? DESC, removed_at IS NOT NULL LIMIT 1",
             (segment["meeting_id"], person, segment["track"]),
         ).fetchone()
         if speaker is not None:

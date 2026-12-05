@@ -82,9 +82,10 @@ def to_leave_out(voice: sqlite3.Row, said: Talk, share: int) -> bool:
 
 
 def left_out(store: Store, meeting_id: int, said: Talk) -> set[int]:
-    """The voices to leave out of a meeting, going by how long each talked."""
+    """The voices to leave out of a meeting, going by how long each talked (a voice taken out
+    is out anyway, and keeps its status for when it is brought back)."""
     share = percent(store)
-    voices = store.speakers(meeting_id)
+    voices = [voice for voice in store.speakers(meeting_id) if not voice["removed_at"]]
     return {voice["id"] for voice in voices if to_leave_out(voice, said, share)}
 
 
@@ -99,6 +100,8 @@ def _changes(store: Store, meeting_id: int) -> list[tuple[sqlite3.Row, str]]:
     said, share = talk(store, meeting_id), percent(store)
     changes = []
     for voice in store.speakers(meeting_id):
+        if voice["removed_at"]:  # taken out: it has no lines to go by
+            continue
         if to_leave_out(voice, said, share):
             status = LEFT_OUT
         elif voice["status"] == LEFT_OUT:

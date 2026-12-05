@@ -15,6 +15,7 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  UserMinus,
   UserRoundSearch,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +29,7 @@ import { PrivateNote } from "@/components/PrivateNote";
 import { RedactDialog } from "@/components/RedactDialog";
 import { Related } from "@/components/Related";
 import { SummaryPanel } from "@/components/SummaryPanel";
+import { RemovedVoices, TakeOutDialog, type TakeOutChoice } from "@/components/TakeOut";
 import { ClientField } from "@/components/Client";
 import { TicketControl } from "@/components/Ticket";
 import { meetingLine, menuOf } from "@/lib/zachcore";
@@ -64,16 +66,18 @@ import {
   type Person,
   type RedactResult,
   type RelatedMeeting,
+  type RemovedVoice,
   type Segment,
   type Settings,
   type Speaker,
   type Summary,
+  type TakeOutResult,
 } from "@/lib/engine";
 import { announce, attempt, copyText, reason } from "@/lib/feedback";
 import { clock, colorMap, day, minutes, when } from "@/lib/format";
 import { kindShown, pickAfterSummary } from "@/lib/kinds";
 import { relatedKey } from "@/lib/related";
-import { isBy, leftOut, listedVoices, voiceName } from "@/lib/voices";
+import { canTakeOut, isBy, leftOut, listedVoices, voiceName } from "@/lib/voices";
 import { modelLabel, writerFor, type Writer } from "@/lib/writer";
 import { isHere, outcome, type Asked } from "@/lib/writing";
 import { StatusBadge } from "@/views/MeetingsView";
@@ -143,6 +147,8 @@ export function MeetingView({
   const [editingTitle, setEditingTitle] = useState(false);
   const [title, setTitle] = useState("");
   const [renaming, setRenaming] = useState<Speaker | null>(null);
+  // A voice being taken out of the meeting (somebody talking in the background).
+  const [takingOut, setTakingOut] = useState<Speaker | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
@@ -454,14 +460,18 @@ export function MeetingView({
     void copyText(`${meeting?.title}\n\n${text}`, "Transcript copied");
   };
 
-  const redact = async (start: number, end: number) => {
-    // Windows won't rewrite a file that is being played: let go of it first.
+  /** Windows won't rewrite a file that is being played: the player lets go of it first. */
+  const letGoOfAudio = () => {
     const element = audio.current;
     if (element) {
       element.pause();
       element.removeAttribute("src");
       element.load();
     }
+  };
+
+  const redact = async (start: number, end: number) => {
+    letGoOfAudio();
     try {
       const done = await api<RedactResult>(`/api/meetings/${id}/redact`, { method: "POST", json: { start, end } });
       // The lines, notes and action items as they are now, before the dialog closes, so
@@ -543,6 +553,62 @@ export function MeetingView({
       toast.success(`Confirmed ${confirmed} speaker${confirmed === 1 ? "" : "s"}`);
     });
     refreshAll();
+  };
+
+  const bringBack = async (voice: Pick<RemovedVoice, "id" | "display_name">) => {
+    const back = await attempt(`Couldn't bring ${voice.display_name} back`, () =>
+      api(`/api/meetings/${id}/speakers/${voice.id}/bring-back`, { method: "POST" }),
+    );
+    if (back) toast.success(`${voice.display_name} is back in this meeting`);
+    await Promise.all([refresh(), refreshPeople()]);
+  };
+
+  const takeOut = async (voice: Speaker, choice: TakeOutChoice) => {
+    const name = voiceName(voice);
+    if (choice.silence) letGoOfAudio();
+    try {
+      const done = await api<TakeOutResult>(`/api/meetings/${id}/speakers/${voice.id}/take-out`, {
+        method: "POST",
+        json: choice,
+      });
+      await Promise.all([refresh(), refreshPeople()]);
+      setTakingOut(null);
+      const said = [
+        `${done.lines} line${done.lines === 1 ? "" : "s"} left the transcript.`,
+        done.person ? `Their voice is taken out of later meetings too, as ${done.person}.` : "",
+        done.audio_files ? "They were silenced in the recording." : "",
+        data?.summary ? "The summary was written before: write it again to leave them out." : "",
+      ];
+      toast.success(`${name} is out of this meeting`, {
+        description: said.filter(Boolean).join(" "),
+        duration: 12_000,
+        action: { label: "Undo", onClick: () => void bringBack({ id: voice.id, display_name: name }) },
+      });
+      if (done.audio_error) {
+        toast.warning("They weren't silenced in the recording", { description: done.audio_error, duration: 20_000 });
+      }
+      return true;
+    } catch (error) {
+      toast.error(`Couldn't take ${name} out`, { description: reason(error) });
+      return false;
+    } finally {
+      if (choice.silence) setAudioVersion((version) => version + 1);
+    }
+  };
+
+  const silenceVoice = async (voice: RemovedVoice) => {
+    letGoOfAudio();
+    try {
+      await api(`/api/meetings/${id}/speakers/${voice.id}/silence`, { method: "POST" });
+      await refresh();
+      toast.success(`${voice.display_name} is silenced in the recording`);
+      return true;
+    } catch (error) {
+      toast.error(`Couldn't silence ${voice.display_name}`, { description: reason(error) });
+      return false;
+    } finally {
+      setAudioVersion((version) => version + 1);
+    }
   };
 
   if (!data && error) {
@@ -828,6 +894,19 @@ export function MeetingView({
             </TabsContent>
 
             <TabsContent value="summary" forceMount className="data-[state=inactive]:hidden">
+              {data.summary_before_removal && data.summary && !summarizingHere && (
+                <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border bg-muted/40 px-4 py-3 text-sm">
+                  <UserMinus className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1">
+                    Written before a voice was taken out of this meeting: it may still say what they said.
+                  </span>
+                  {writer !== null && (
+                    <Button size="sm" variant="outline" onClick={() => void summarize()}>
+                      Write it again
+                    </Button>
+                  )}
+                </div>
+              )}
               <SummaryPanel
                 meetingId={id}
                 title={meeting.title}
@@ -875,7 +954,14 @@ export function MeetingView({
                   </div>
                   <div className="space-y-2">
                     {unnamed.map((speaker) => (
-                      <WhoIsThis key={speaker.id} meetingId={id} speaker={speaker} people={people} onNamed={refreshAll} />
+                      <WhoIsThis
+                        key={speaker.id}
+                        meetingId={id}
+                        speaker={speaker}
+                        people={people}
+                        onNamed={refreshAll}
+                        onTakeOut={setTakingOut}
+                      />
                     ))}
                   </div>
                 </section>
@@ -883,6 +969,7 @@ export function MeetingView({
               <Transcript
                 segments={data.segments}
                 speakers={data.speakers}
+                removed={data.removed_voices}
                 people={people}
                 colorOf={colorOf}
                 currentId={current?.id}
@@ -934,13 +1021,33 @@ export function MeetingView({
                           <Button size="icon" variant="ghost" className="size-7" title="Name this voice" onClick={() => setRenaming(speaker)}>
                             <Pencil className="size-3.5" />
                           </Button>
+                          {canTakeOut(speaker, people) ? (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7"
+                              title="Take out of this meeting (not in it, talking in the background)"
+                              onClick={() => setTakingOut(speaker)}
+                            >
+                              <UserMinus className="size-3.5" />
+                            </Button>
+                          ) : (
+                            <span className="size-7 shrink-0" />
+                          )}
                         </div>
                       ))}
                   </div>
                   <BriefVoices meetingId={id} voices={brief} playable={!meeting.audio_removed_at} onName={setRenaming} />
                   <p className="mt-2 text-xs text-muted-foreground">
-                    Naming a voice teaches ZachCap what they sound like; it is recognized in later meetings.
+                    Naming a voice teaches ZachCap what they sound like; it is recognized in later meetings. Somebody who
+                    isn't in the meeting can be taken out of it.
                   </p>
+                  <RemovedVoices
+                    voices={data.removed_voices ?? []}
+                    audioRemoved={!!meeting.audio_removed_at}
+                    onBringBack={bringBack}
+                    onSilence={silenceVoice}
+                  />
                 </div>
                 {data.insights.speakers.length > 0 && (
                   <div className="rounded-xl border bg-card p-4 lg:col-span-2">
@@ -998,6 +1105,15 @@ export function MeetingView({
           if (renaming) void nameSpeaker(renaming, name);
           setRenaming(null);
         }}
+      />
+      <TakeOutDialog
+        key={takingOut?.id ?? "none"}
+        voice={takingOut}
+        people={people}
+        lines={takingOut ? data.segments.filter((s) => s.meeting_speaker_id === takingOut.id).length : 0}
+        audioRemoved={!!meeting.audio_removed_at}
+        onCancel={() => setTakingOut(null)}
+        onConfirm={(choice) => (takingOut ? takeOut(takingOut, choice) : Promise.resolve(false))}
       />
       <RedactDialog
         line={redacting}
