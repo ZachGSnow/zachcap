@@ -16,7 +16,7 @@ Only the first row is required. Without a token ZachCap still records and transc
 
 1. Download `ZachCap_<version>_x64-setup.exe` from the [latest release](https://github.com/ZachGSnow/zachcap/releases/latest).
 2. Optional: check it. `Get-FileHash .\ZachCap_<version>_x64-setup.exe` in PowerShell should show the SHA-256 in the release notes.
-3. Run it. The installer isn't code-signed yet, so Windows SmartScreen may say it "protected your PC": choose **More info**, then **Run anyway**.
+3. Run it. The installer is signed by Open Source Developer Zachary Snow. While that certificate is new, Windows SmartScreen may still say it "protected your PC": choose **More info**, then **Run anyway**.
 4. Press **Install**. It installs for your account only, without administrator rights, into `%LOCALAPPDATA%\Programs\ZachCap`.
 5. The first start downloads Python and the speech libraries (about 4 GB) and takes a few minutes. Later starts take seconds.
 
