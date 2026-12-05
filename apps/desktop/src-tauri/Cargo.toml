@@ -29,11 +29,17 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 
 # Dictation's keys are read with a keyboard hook (src/dictation_keys.rs); the uv that sets the
-# engine up ends with ZachCap through a job (src/lib.rs).
+# engine up ends with ZachCap through a job (src/lib.rs); an update runs only when Windows
+# trusts its signature (src/update.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+  "Win32_Storage_FileSystem",
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",

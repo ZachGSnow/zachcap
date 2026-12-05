@@ -70,6 +70,7 @@ from . import (
     tickets,
     titles,
     topics,
+    update,
     watchfolder,
     zachcore,
 )
@@ -296,6 +297,7 @@ class SettingsBody(BaseModel):
     topics: str | None = None  # "Topic: word, word", one per line
     also_answer_to: str | None = None  # other names you answer to, comma-separated
     count_fillers: bool | None = None  # listen for um and uh while processing (coach.py)
+    check_updates: bool | None = None  # look for updates on its own (update.py)
     watch_folder: str | None = None  # "" turns the watch folder off
     watch_existing: bool = False  # with watch_folder: import the files already there too
 
@@ -925,6 +927,8 @@ def create_app(token: str) -> FastAPI:
     app.state.folder_watch = watchfolder.FolderWatch(worker.submit)
     # What goes to ZachCore, from the outbox (a thread started by serve()); off until turned on.
     app.state.sender = sender.Sender()
+    # Updates from About: the last look at GitHub and the download (update.py).
+    app.state.updates = update.Updates()
 
     def authorized(request: Request) -> None:
         """The gate has checked the token already; every route checks it again, so none can
@@ -1178,6 +1182,33 @@ def create_app(token: str) -> FastAPI:
             "gpu": usable,
             "data": str(paths.home()),
         }
+
+    @app.get("/api/update", dependencies=auth)
+    def update_state(store: Store = Depends(db)):
+        """Updates, for About: this version, the newest on GitHub (as last looked) and its
+        download."""
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
+
+    @app.post("/api/update/check", dependencies=auth)
+    def update_check(store: Store = Depends(db)):
+        """Ask GitHub now. Why it didn't answer, if it didn't, is in what comes back."""
+        app.state.updates.check()
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
+
+    @app.post("/api/update/download", dependencies=auth)
+    def update_download(store: Store = Depends(db)):
+        """Download the newest version's installer in the background, for the shell to
+        check and run (install_update)."""
+        try:
+            app.state.updates.download()
+        except update.UpdateError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
+
+    @app.post("/api/update/cancel", dependencies=auth)
+    def update_cancel(store: Store = Depends(db)):
+        app.state.updates.cancel()
+        return app.state.updates.state(update.on_its_own(store.setting(update.SETTING)))
 
     @app.get("/api/stats", dependencies=auth)
     def stats(store: Store = Depends(db)):
@@ -2702,6 +2733,7 @@ def create_app(token: str) -> FastAPI:
                 "live_transcript": live_on(store),
                 "export_work_log": store.setting("export_work_log") == "1",
                 "count_fillers": coach.counting(store),
+                "check_updates": update.on_its_own(store.setting(update.SETTING)),
                 "dictation": store.setting(dictation.SETTING) == "1",
                 "dictation_snippets": store.setting(dictation.SNIPPETS, ""),
                 "shortcuts": shortcuts.current(store),
@@ -2804,6 +2836,8 @@ def create_app(token: str) -> FastAPI:
                 export.refresh_work_logs(store, date.today())
         if body.count_fillers is not None:  # for the meetings processed from now on
             store.set_setting(coach.SETTING, "1" if body.count_fillers else "0")
+        if body.check_updates is not None:
+            store.set_setting(update.SETTING, "1" if body.check_updates else "0")
         if body.export_folder is not None:
             folder = body.export_folder.strip()
             if folder:
@@ -2987,11 +3021,32 @@ def serve(port: int, token: str) -> None:
     threading.Thread(
         target=app.state.sender.run_forever, name="zachcap-sender", daemon=True
     ).start()
+    # Updates: an installer that has been run is deleted, and with Look for updates on,
+    # GitHub is asked a minute after the start and once a day.
+    threading.Thread(
+        target=_look_for_updates, args=(app.state.updates,), name="zachcap-updates", daemon=True
+    ).start()
     # Audio a decode left in the temp folder when the PC went off, or an older ZachCap stopped.
     threading.Thread(target=decode_child.tidy, name="zachcap-tidy", daemon=True).start()
     sock = listen_on(port)
     report_port(sock, os.environ.get("ZACHCAP_PORT_FILE"))
     uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
+
+
+def _look_for_updates(updates: update.Updates) -> None:
+    try:
+        update.tidy()
+    except OSError:
+        traceback.print_exc()
+
+    def on() -> bool:
+        store = Store()
+        try:
+            return update.on_its_own(store.setting(update.SETTING))
+        finally:
+            store.close()
+
+    updates.run_forever(on)
 
 
 def listen_on(port: int) -> socket.socket:
