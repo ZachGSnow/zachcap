@@ -42,7 +42,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$TauriCli = '2.12.6'
+$TauriCli = '2.13.0'
 $UvVersion = '0.13.9'
 $UvZipSha256 = 'edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb'
 $TimestampUrl = 'http://time.certum.pl'

@@ -468,7 +468,8 @@ Function un.ZcConfirm
   Pop $R4
   !insertmacro ZcLabel ${ZC_MARGIN} 162 350 20 $ZcTextFont ${ZC_MUTED} "$LOCALAPPDATA\${PRODUCTNAME}"
   Pop $R4
-  !insertmacro ZcCheckbox ${ZC_MARGIN} 200 350 "Also forget how its window was set up" ${BST_UNCHECKED}
+  ; Ticked already when the uninstaller was started with /DELETEAPPDATA (un.onInit), as Tauri's is
+  !insertmacro ZcCheckbox ${ZC_MARGIN} 200 350 "Also forget how its window was set up" $DeleteAppDataCheckboxState
   !insertmacro ZcPrimary "uninstall" 112 "Uninstall"
   !insertmacro ZcCancel 112
   nsDialogs::Show
